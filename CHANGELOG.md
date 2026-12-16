@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
+### 新增
+
+- feat: ui_status 摘要与 ui_report 取证字段（failures/video） (#19)
+
+### 修复
+
+- fix: release.mjs 在 squash 合并后对齐 main（不再 ff-only） (#18)
+
+
 ### Added
 
 - `ui_status` 增加 `stats`（calls/okRate/p95/fail）、`recent`（最近 5 条动作摘要）与 `lastVideo`；解析与聚合逻辑抽到 `lib/actions.mjs`，`scripts/stats.mjs` 复用同一实现。
