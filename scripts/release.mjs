@@ -117,7 +117,10 @@ if (protectedMain) {
   }
   run('gh pr merge --squash --delete-branch');
   run('git switch main');
-  run('git pull --ff-only');
+  // squash 合并后本地 main 与 origin/main 分叉（本地还留着 chore(release) 提交），
+  // --ff-only 会失败；把本地 main 对齐到远端即可（版本提交已在 PR 里合并）。
+  run('git fetch origin main');
+  run('git checkout -B main origin/main');
   run(`git tag ${tagName}`);
   run(`git push origin ${tagName}`);
   console.log(`已合并并推送 tag；Release workflow 会自动创建 Release。`);
