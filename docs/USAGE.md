@@ -8,18 +8,24 @@
 # 1) 安装依赖（一次性，约 200MB：Playwright + Midscene）
 node plugins/dsh-midscene/scripts/setup.mjs
 
-# 2) 写模型配置（不要进 git）
-#   ~/.dsh/secrets/midscene-model.env
-MIDSCENE_MODEL_BASE_URL=https://<your-endpoint>/v1
-MIDSCENE_MODEL_API_KEY=<key>
-MIDSCENE_MODEL_NAME=<vision model>
-MIDSCENE_MODEL_FAMILY=<family>
+# 2) 配模型：设置 → Midscene UI，选「复用 DSH 已配置模型」，下拉选 provider + model 即可
+#    （DSH 里没配过、或想用另一个端点时，选「自定义模型」直接填 Base URL / 模型名 / 密钥 / 族别）
 
-# 3) 校模型
+# 3) 校验模型（读设置页保存后的同一个模型）
 node plugins/dsh-midscene/runner/model-verify.mjs
 ```
 
-`ui_status` 的 `model.ready` 为 true 即可开始。模型必须支持视觉；纯文本模型直接报 `E_MODEL_NOT_CONFIGURED`。
+`ui_status` 的 `model.ready` 为 true 即可开始。模型必须支持视觉：复用 DSH 模型时，声明了非视觉 input 的模型与 anthropic/gemini 协议的 provider 会被 Host 直接拒绝（`E_MODEL_NOT_VISION` / `E_MODEL_PROTOCOL`）；没声明 input 的模型放行，由运行时按真实能力报错。
+
+三种模型来源（设置页「模型来源」）：
+
+| 模式 | 用法 | 适用 |
+| --- | --- | --- |
+| 复用 DSH 已配置模型（默认） | 选 provider + model；地址取 DSH 配置（`config` 服务优先，取不到走 `configEditor`），密钥走 DSH 凭据服务 | 已经在本机 DSH 里配好模型 |
+| 自定义模型 | 页面直接填 Base URL、模型名、密钥、族别 | 临时换端点、或没在 DSH 里配 |
+| env 文件 | 指向含 `MIDSCENE_MODEL_*` 的文件 | 高级/脚本化场景；复用 DSH 失败时也会自动回退到这里 |
+
+复用 DSH 时解析不到（未选、密钥缺失、协议不支持），本次调用会回退 env 文件并在结果里带 `note` 说明原因，不会让工具中断；`DSH_MIDSCENE_DEBUG=1` 可把解析决策写到 `_tmp/midscene-model-resolve.log`。
 
 ## 2. 四条典型工作流
 

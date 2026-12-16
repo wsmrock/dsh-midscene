@@ -2,6 +2,17 @@
 
 本文件记录每个发布版本实际验证过的环境与场景。只写跑过并看到结果的内容。
 
+## v0.3.1（2026-12-16）
+
+本轮把「复用 DSH 已配置模型」真正打通，并核对了空环境路径。
+
+- 根因一：profile 层插件 `ctx.get('config')` 为 `undefined`（app 层服务跨 realm 不可见），硬 `inject: ['config']` 会让整行 pending；改为 `config` 服务优先、`configEditor.configuration()` 兜底。
+- 根因二：SyncedConfig 的 `models` 常不带 `input` 字段，之前一律判 `E_MODEL_NOT_VISION` → 必然回退 env 文件；改为「未声明 input 时放行」。
+- 验证（本机 `~/.dsh/profiles/desktop`，先把 `~/.dsh/secrets/midscene-model.env` 移走）：`ui_status` → `model: not configured`；`ui_open https://example.com` → 报告 `source: inline`、`model: ydy-deepseek / deepseek-v4.1-flash-1017 / family deepseek`；`ui_query 页面标题` → `"Example Domain"`。env 文件已恢复，两路都可用。
+- 单元测试 13 例（`tests/model.test.mjs`），全套 **56/56**；`node scripts/ci.mjs` **8/8**。
+
+> 复核命令：`DSH_MIDSCENE_DEBUG=1` 后调任一 `ui_*`，看 `_tmp/midscene-model-resolve.log` 的 `source` 字段。
+
 ## v0.3.0（2026-12-16）
 
 **结论：通过。**（设置页在 GUI 内的目视复核未做，见「未复核」）
@@ -50,7 +61,20 @@
 | 插件详情页元数据 | `meta.detail` → `docs/DETAIL.md` / `docs/DETAIL.zh.md`，文件与图片存在；渲染效果未在 GUI 复核（见下） |
 | `npm pack --dry-run` | 文件数、体积见 `_analysis/…`；目标 < 200 文件 / < 5MB |
 
-未复核项（诚实记录）：
+## v0.3.1（2026-12-16）
+
+模型来源改造（设置页三选：复用 DSH / 自定义 / env 文件）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `node --check index.js client.js` | PASS |
+| `node --test "tests/*.test.mjs"` | 53/53 PASS（新增 `tests/model.test.mjs` 11 例） |
+| 复用 DSH 解析 | 覆盖 provider 不存在、anthropic 协议、非视觉模型、密钥缺失四种拒绝路径 |
+| 回退行为 | 复用解析失败 → `{source:'env-file'}` 且工具结果带 `note`，工具不中断 |
+
+## v0.3.0（2026-12-16）
+
+设置页 + Host Config 契约。未复核项（诚实记录）：
 
 - Plugin Manager 详情页的**渲染效果**（图片加载、暗色主题、390px 宽度）未在浏览器里逐项检查，仅验证了路径与文件存在。
 - GitHub Actions 在 v0.2.2 提交上的运行结果以提交后 `gh run list` 为准。

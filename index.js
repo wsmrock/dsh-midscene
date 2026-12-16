@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -75,6 +75,16 @@ export const Config = schema
     envFile: schema.string().volatile(),
     /** 只读红线 URL 正则（每项为正则源码），命中即拒绝打开/登录。 */
     blockedUrlPatterns: schema.array(schema.string()).volatile(),
+    /** 模型来源：`dsh`=复用 DSH 已配置模型；`custom`=页面直接填写；`envFile`=从 env 文件读取。 */
+    modelMode: schema.string().volatile(),
+    /** 复用模式下选择的 provider / model（空=跟随 DSH 默认模型）。 */
+    dshProvider: schema.string().volatile(),
+    dshModel: schema.string().volatile(),
+    /** 自定义模式下直接填写的模型参数（密钥明文存于 profile 配置，注意外泄面）。 */
+    customBaseUrl: schema.string().volatile(),
+    customModel: schema.string().volatile(),
+    customFamily: schema.string().volatile(),
+    customApiKey: schema.string().volatile(),
   })
   : undefined;
 
@@ -86,6 +96,127 @@ export function configValue(value) {
 const DEFAULT_ENV_FILE = join(homedir(), '.dsh', 'secrets', 'midscene-model.env');
 const DEFAULT_CRED_FILE = join(homedir(), '.dsh', 'secrets', 'ecloud-ram-<account>.txt');
 const DEFAULT_BLOCKED = DEFAULT_BLOCKED_URL_PATTERNS;
+/** DSH 的模型配置包：providers 是 volatile 引用，可实时读取。 */
+const DSH_MODEL_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai';
+/** Midscene 不支持的 provider 协议（它只会用 OpenAI 兼容的 chat/completions）。 */
+const UNSUPPORTED_PROTOCOLS = new Set(['anthropic-messages', 'google-generative-ai']);
+const FAMILY_RULES = [
+  [/deepseek/i, 'deepseek'],
+  [/qwen/i, 'qwen3'],
+  [/glm/i, 'glm-v'],
+  [/doubao|seed/i, 'doubao-seed'],
+];
+
+/**
+ * 读 DSH 已配置的模型 provider。
+ *
+ * profile 层的插件拿不到 app 层的 `config` 服务（跨 realm，ctx.get('config') 为 undefined），
+ * 但 `configEditor` 与 `credentials` 可达：configEditor.configuration() 给出每行的
+ * inherited/override 原始配置，从中取 llm-pi-ai 的 providers；密钥再走 credentials 解析。
+ */
+async function loadProviders(ctx) {
+  const configService = ctx.get?.('config');
+  if (configService?.resolveConfigByPackage) {
+    const synced = configService.resolveConfigByPackage(DSH_MODEL_PACKAGE);
+    const providers = synced?.providers?.get ? synced.providers.get() : undefined;
+    if (providers) return providers;
+  }
+  const editor = ctx.get?.('configEditor');
+  if (!editor?.configuration) throw new Error('当前 DSH 取不到模型配置（config/configEditor 均不可用）');
+  let rows = [];
+  try {
+    rows = await editor.configuration();
+  } catch (err) {
+    throw new Error(`读取 DSH 配置失败：${err?.message || err}`);
+  }
+  const row = pickProvidersRow(rows);
+  if (!row) {
+    const seen = (Array.isArray(rows) ? rows : []).slice(0, 12).map((item) => ({
+      id: item?.entry?.id,
+      name: item?.entry?.name || item?.name,
+      topKeys: Object.keys(item?.entry?.config || item?.inherited || item?.override || {}).slice(0, 6),
+    }));
+    throw new Error(`DSH 配置里没有 ${DSH_MODEL_PACKAGE} 这一行；实际行：${JSON.stringify(seen)}`);
+  }
+  const merged = mergeRowConfig(row);
+  const providers = merged.providers || row?.entry?.config?.providers;
+  if (!providers || typeof providers !== 'object') throw new Error('DSH 配置里没有 providers');
+  return providers;
+}
+
+/** 从 configEditor.configuration() 的行里挑出模型配置行（按 entry id/name 匹配）。 */
+export function pickProvidersRow(rows) {
+  return (Array.isArray(rows) ? rows : []).find((item) => {
+    const ident = `${item?.entry?.id || ''} ${item?.entry?.name || ''}`;
+    return ident.includes('llm-pi-ai') || ident.includes(DSH_MODEL_PACKAGE);
+  });
+}
+
+/** 合并一行的 entry.config / inherited / override（后者覆盖前者）。 */
+export function mergeRowConfig(row) {
+  return { ...(row?.entry?.config || {}), ...(row?.inherited || {}), ...(row?.override || {}) };
+}
+
+/** 从模型名推断 Midscene 的模型族；猜不出时用 deepseek（中文场景默认）。 */
+export function inferFamily(modelName) {
+  const name = String(modelName || '');
+  for (const [re, family] of FAMILY_RULES) if (re.test(name)) return family;
+  return 'deepseek';
+}
+
+function modelError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+/**
+ * 纯函数：把设置页取值解析成 runner 需要的模型环境。
+ * 返回 `{ source: 'env-file', envFile }` 或 `{ source: 'inline', vars, model }`；
+ * 不可用情形抛错（`code` 以 `E_` 开头，由调用方映射成工具错误类）。
+ */
+export function modelEnvFrom({ mode = 'dsh', envFile, providers, selection, keys = {}, custom = {} } = {}) {
+  if (mode === 'envFile') return { source: 'env-file', envFile };
+  if (mode === 'custom') {
+    const missing = ['customBaseUrl', 'customModel', 'customApiKey'].filter((k) => !String(custom[k] || '').trim());
+    if (missing.length > 0) throw modelError(`自定义模型缺少 ${missing.join(' / ')}`, 'E_MODEL_NOT_CONFIGURED');
+    const vars = {
+      MIDSCENE_MODEL_BASE_URL: custom.customBaseUrl.trim(),
+      MIDSCENE_MODEL_NAME: custom.customModel.trim(),
+      MIDSCENE_MODEL_API_KEY: custom.customApiKey.trim(),
+      MIDSCENE_MODEL_FAMILY: custom.customFamily?.trim() || inferFamily(custom.customModel),
+    };
+    return { source: 'inline', vars, model: { provider: 'custom', id: vars.MIDSCENE_MODEL_NAME, family: vars.MIDSCENE_MODEL_FAMILY } };
+  }
+  const providerName = String(selection?.provider || '').trim();
+  const modelId = String(selection?.model || '').trim();
+  if (!providerName || !modelId) throw modelError('复用的 DSH 模型未选定：请在设置页选择 provider 与 model', 'E_MODEL_NOT_CONFIGURED');
+  const provider = providers?.[providerName];
+  if (!provider) throw modelError(`DSH 中没有 provider「${providerName}」（可能已被删除，请重新选择）`, 'E_MODEL_NOT_CONFIGURED');
+  if (UNSUPPORTED_PROTOCOLS.has(provider.api)) {
+    throw modelError(`provider「${providerName}」使用 ${provider.api} 协议，Midscene 只支持 OpenAI 兼容接口`, 'E_MODEL_PROTOCOL');
+  }
+  if (!provider.baseURL) throw modelError(`provider「${providerName}」没有 baseURL`, 'E_MODEL_NOT_CONFIGURED');
+  const model = (provider.models || []).find((m) => m && m.id === modelId);
+  if (!model) throw modelError(`provider「${providerName}」下没有模型「${modelId}」`, 'E_MODEL_NOT_CONFIGURED');
+  // 有些配置来源不声明 input；未声明时放行，交给运行时按真实能力报错。
+  if (Array.isArray(model.input) && model.input.length > 0 && !model.input.includes('image')) {
+    throw modelError(`模型「${modelId}」不支持图像输入，Midscene 需要视觉模型`, 'E_MODEL_NOT_VISION');
+  }
+  const apiKey = String(keys[providerName] || '').trim();
+  if (!apiKey) throw modelError(`provider「${providerName}」的密钥未配置（${provider.apiKeyEnv?.value || 'apiKeyEnv'}）`, 'E_MODEL_NOT_CONFIGURED');
+  const family = inferFamily(model.id || model.name);
+  return {
+    source: 'inline',
+    vars: {
+      MIDSCENE_MODEL_BASE_URL: provider.baseURL,
+      MIDSCENE_MODEL_NAME: modelId,
+      MIDSCENE_MODEL_API_KEY: apiKey,
+      MIDSCENE_MODEL_FAMILY: family,
+    },
+    model: { provider: providerName, id: modelId, family },
+  };
+}
 
 /** 插件自身目录：runner 与安装脚本都相对它定位，不依赖工作区布局。 */
 const PLUGIN_ROOT = dirname(fileURLToPath(import.meta.url));
@@ -98,10 +229,11 @@ const UI_CALL_TIMEOUT_MS = 100000;
 const EXEC_CALL_TIMEOUT_MS = 120000;
 
 class RunnerBridge {
-  constructor({ runnerPath, workspace, envFile }) {
+  constructor({ runnerPath, workspace, envFile, modelEnv }) {
     this.runnerPath = runnerPath;
     this.workspace = resolve(workspace);
     this.envFile = envFile;
+    this.modelEnv = modelEnv || { source: 'env-file', envFile };
     this.child = null;
     this.rl = null;
     this.nextId = 1;
@@ -111,13 +243,20 @@ class RunnerBridge {
 
   ensureChild() {
     if (this.child) return this.child;
+    const env = {
+      ...process.env,
+      DSH_MIDSCENE_WORKSPACE: this.workspace,
+    };
+    if (this.modelEnv?.source === 'inline') {
+      // 内联模型：显式覆盖，并清掉可能残留的 env 文件指针
+      Object.assign(env, this.modelEnv.vars);
+      delete env.MIDSCENE_MODEL_ENV;
+    } else {
+      env.MIDSCENE_MODEL_ENV = this.modelEnv?.envFile || this.envFile;
+    }
     const child = spawn(process.execPath, [this.runnerPath], {
       cwd: this.workspace,
-      env: {
-        ...process.env,
-        MIDSCENE_MODEL_ENV: this.envFile,
-        DSH_MIDSCENE_WORKSPACE: this.workspace,
-      },
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -162,6 +301,15 @@ class RunnerBridge {
    */
   useSettings(settings) {
     if (!settings) return;
+    if (settings.modelEnv) {
+      const next = JSON.stringify(settings.modelEnv);
+      const prev = JSON.stringify(this.modelEnv);
+      if (next !== prev) {
+        // 换模型或换来源：下一个调用用新环境重启 runner（旧浏览器会话保留给 close 处理）
+        if (this.child) this.stop();
+        this.modelEnv = settings.modelEnv;
+      }
+    }
     if (typeof settings.envFile === 'string' && settings.envFile.trim() !== '') {
       this.envFile = resolve(settings.envFile);
     }
@@ -1100,7 +1248,59 @@ export function apply(ctx, config = {}) {
     runnerPath: resolve(configValue(config.runnerPath) || DEFAULT_RUNNER_PATH),
     envFile: resolve(configValue(config.envFile) || DEFAULT_ENV_FILE),
     blocked: patternList(configValue(config.blockedUrlPatterns)),
+    model: {
+      mode: String(configValue(config.modelMode) || 'dsh').trim() || 'dsh',
+      dshProvider: String(configValue(config.dshProvider) || '').trim(),
+      dshModel: String(configValue(config.dshModel) || '').trim(),
+      customBaseUrl: String(configValue(config.customBaseUrl) || '').trim(),
+      customModel: String(configValue(config.customModel) || '').trim(),
+      customFamily: String(configValue(config.customFamily) || '').trim(),
+      customApiKey: String(configValue(config.customApiKey) || '').trim(),
+    },
   });
+  /** 解析当前设置对应的模型环境（复用 DSH / 自定义 / env 文件）。 */
+  const modelEnvNow = async () => {
+    const settings = settingsNow();
+    const mode = settings.model.mode === 'custom' ? 'custom' : settings.model.mode === 'envFile' ? 'envFile' : 'dsh';
+    if (mode === 'envFile') return { source: 'env-file', envFile: settings.envFile };
+    if (mode === 'custom') {
+      return modelEnvFrom({ mode, custom: settings.model });
+    }
+    // 复用 DSH 模型：解析不到（未选、密钥缺失、协议不支持）时回退 env 文件，保证工具不中断。
+    try {
+      return await dshModelEnv(settings);
+    } catch (err) {
+      const fallback = settings.envFile || config.envFile;
+      return {
+        source: 'env-file',
+        envFile: fallback,
+        warning: `未能复用 DSH 模型（${err?.message || err}），本次改用 env 文件：${fallback}`,
+      };
+    }
+  };
+
+  const dshModelEnv = async (settings) => {
+    const providers = await loadProviders(ctx);
+    let selection = { provider: settings.model.dshProvider, model: settings.model.dshModel };
+    if (!selection.provider || !selection.model) {
+      const fallback = ctx.get?.('agentDefaultModel')?.currentSelection?.();
+      if (fallback?.provider && fallback?.model) {
+        selection = { provider: selection.provider || fallback.provider, model: selection.model || fallback.model };
+      }
+    }
+    const keys = {};
+    for (const [name, provider] of Object.entries(providers || {})) {
+      const ref = provider?.apiKeyEnv?.value || provider?.apiKeyEnv;
+      if (!ref) continue;
+      try {
+        const resolved = await ctx.get?.('credentials')?.resolve?.(ref);
+        keys[name] = resolved?.value || '';
+      } catch {
+        keys[name] = '';
+      }
+    }
+    return modelEnvFrom({ mode: 'dsh', providers, selection, keys });
+  };
   const workspace = resolve(configValue(config.workspace) || process.cwd());
   const { runnerPath, envFile } = settingsNow();
   if (!existsSync(runnerPath)) {
@@ -1109,7 +1309,7 @@ export function apply(ctx, config = {}) {
     ctx.logger?.warn?.(`[dsh-midscene] runner 依赖未安装，请先运行：${SETUP_HINT}`);
   }
   const runnerReady = existsSync(runnerPath) && existsSync(RUNNER_DEPS_DIR);
-  const bridge = new RunnerBridge({ runnerPath, workspace, envFile });
+  const bridge = new RunnerBridge({ runnerPath, workspace, envFile, modelEnv: { source: 'env-file', envFile } });
   const disabled = process.env.DSH_MIDSCENE_DISABLE === '1';
   if (disabled) {
     ctx.logger?.warn?.('[dsh-midscene] DSH_MIDSCENE_DISABLE=1，本次不注册任何 ui_* 工具（exec_ps/exec_http 保留）。');
@@ -1119,8 +1319,9 @@ export function apply(ctx, config = {}) {
     const fromSession = sessionWorkspace(session);
     if (fromSession) return fromSession;
     try {
-      if (session && typeof ctx.workingDirectory?.get === 'function') {
-        return ctx.workingDirectory.get(session) || null;
+      const wd = ctx.get?.('workingDirectory');
+      if (session && typeof wd?.get === 'function') {
+        return wd.get(session) || null;
       }
     } catch {
       // 会话上下文不可用时退回配置/推导值
@@ -1139,7 +1340,24 @@ export function apply(ctx, config = {}) {
       }
       const ws = workspaceOf(exec);
       if (ws) bridge.useWorkspace(ws);
-      bridge.useSettings(settingsNow());
+      const settings = settingsNow();
+      let modelEnv;
+      try {
+        modelEnv = await modelEnvNow();
+      } catch (err) {
+        throw Object.assign(new Error(err?.message || '模型配置不可用'), { __class: err?.code || 'E_MODEL_NOT_CONFIGURED' });
+      }
+      if (process.env.DSH_MIDSCENE_DEBUG === '1') {
+        try {
+          appendFileSync(
+            join(workspace, '_tmp', 'midscene-model-resolve.log'),
+            `${new Date().toISOString()}\t${JSON.stringify({ source: modelEnv.source, model: modelEnv.model || null, warning: modelEnv.warning || null })}\n`,
+          );
+        } catch {
+          // 诊断日志失败不影响调用
+        }
+      }
+      bridge.useSettings({ runnerPath: settings.runnerPath, modelEnv });
       if (tool.name === 'ui_open' || tool.name === 'ui_login') {
         const a = args || {};
         const target =
@@ -1147,7 +1365,20 @@ export function apply(ctx, config = {}) {
         const reason = blockedUrlReason(target, settingsNow().blocked);
         if (reason) throw Object.assign(new Error(reason), { __class: 'E_BLOCKED_URL' });
       }
-      return run.call(tool, args, exec);
+      const result = await run.call(tool, args, exec);
+      // 告诉调用方这次用的哪个模型来源（便于自助排查，不泄露密钥）。
+      if (result && typeof result === 'object' && result.data && typeof result.data === 'object') {
+        result.data = {
+          ...result.data,
+          model: modelEnv?.model || { source: modelEnv?.source || 'unknown' },
+        };
+      }
+      // 复用 DSH 模型失败时的回退说明：附在结果里让调用方知道这次走的是 env 文件。
+      if (modelEnv?.warning && result && typeof result === 'object') {
+        const base = typeof result.summary === 'string' && result.summary ? `${result.summary}；` : '';
+        return { ...result, note: modelEnv.warning, summary: `${base}${modelEnv.warning}` };
+      }
+      return result;
     };
   }
   const execTools = buildExecTools({ ...config, blockedUrlPatterns: settingsNow().blocked }, workspace);

@@ -15,7 +15,7 @@
 - **语义 + 确定性**：`ui_act` 跑复杂流程，`ui_assert` 判真假，`ui_query` 取结构化字段，`ui_tabs` 带下标直接切页。
 - **证据优先**：每次调用返回 `runId`、截图路径、报告路径；完整动作落 `_tmp/midscene_run/<runId>/actions.jsonl`。
 - **安全闸**：`exec_ps` 只放行项目脚本与只读命令；`exec_http` 只发 GET/HEAD 且限两个域名；`ui_open` 默认拦截金额类路径。
-- **密钥隔离**：模型配置从 `~/.dsh/secrets/midscene-model.env` 读，只注入 runner 子进程，不写宿主环境。
+- **密钥隔离**：模型地址与密钥在调用时解析（复用 DSH 模型走凭据服务，或设置页自定义字段），只注入 runner 子进程，不写宿主环境。
 - **零运行时依赖**：DSH 侧不依赖任何 npm 包；`@midscene/web` 与 Playwright 只在 runner 目录按需安装。
 
 ## 演示
@@ -61,24 +61,20 @@ npm run test:integration  # 真开浏览器跑两步：本地静态页（离线�
 ```
 
 - `npm run ci` 逐项输出 PASS/FAIL，全绿退出码 0；装了 `actionlint` 时额外校验 workflow 语法（没装则跳过并提示）。
-- 集成测试要求：`~/.dsh/secrets/midscene-model.env` 已配置、本机 Chrome（或 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` + `npx playwright install chromium`）。每次跑消耗少量模型调用，结果落 `_analysis/midscene/itest/itest-<时间戳>.json`。
+- 集成测试要求：模型已配置（设置页选好 provider/model，或 env 文件存在）、本机 Chrome（或 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` + `npx playwright install chromium`）。每次跑消耗少量模型调用，结果落 `_analysis/midscene/itest/itest-<时间戳>.json`。
 - GitHub Actions 只有仓库有远端后才会真正执行；本地这组命令覆盖了它的全部检查项，并额外跑一个真浏览器集成场景（CI 的 integration job 未配 secrets 时自动跳过）。
 
 ## 配置模型
 
-写 `~/.dsh/secrets/midscene-model.env`（不要提交、不要放进工作区）：
+在 **设置 → Midscene UI → 模型来源** 里三选一（默认「复用 DSH 已配置模型」）：
 
-```bash
-MIDSCENE_MODEL_BASE_URL=https://moma.cmecloud.cn/v1
-MIDSCENE_MODEL_API_KEY=sk-xxxx
-MIDSCENE_MODEL_NAME=deepseek-v4.1-flash-1017
-MIDSCENE_MODEL_FAMILY=deepseek
-# 可选
-# MIDSCENE_MODEL_TIMEOUT=100000
-# MIDSCENE_MODEL_REASONING_ENABLED=false
-```
+| 模式 | 怎么填 |
+| --- | --- |
+| 复用 DSH 已配置模型 | provider / model 两个下拉；地址取自 DSH 的模型配置（优先 `config` 服务，取不到时经 `configEditor` 读同一份配置），密钥经 DSH 凭据服务解析 |
+| 自定义模型 | 在页面直接填 Base URL、模型名、密钥、族别（自动推断，可手选） |
+| env 文件 | 指向含 `MIDSCENE_MODEL_*` 的文件（高级通道） |
 
-`MIDSCENE_MODEL_FAMILY` 必须是与模型匹配的多模态 family（如 `deepseek`、`qwen3`、`glm-v`、`doubao-seed`）；配置错误会得到明确报错而不是静默降级。
+模型必须支持视觉：复用 DSH 时，声明了非视觉 input 的模型、anthropic/google 协议的 provider 会被直接拒绝（`E_MODEL_NOT_VISION` / `E_MODEL_PROTOCOL`；未声明 input 时放行，交给运行时按真实能力报错）。复用解析失败会自动回退 env 文件，结果里带 `note` 说明；设 `DSH_MIDSCENE_DEBUG=1` 时解析决策写 `_tmp/midscene-model-resolve.log`。`ui_status` 的 `model.ready` 为 true 即可用。
 
 ## 工具面
 
@@ -117,15 +113,20 @@ MIDSCENE_MODEL_FAMILY=deepseek
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
 | 环境变量 `DSH_MIDSCENE_DISABLE` | 未设置 | 设为 `1` 时不注册任何 `ui_*` 工具（应急熔断），`exec_ps`/`exec_http` 保留 |
 
-### 设置页（0.3.0）
+### 设置页（0.3.1）
 
 插件自带一个 client 半身（`client.js`），在 **设置 → Midscene UI** 注册一个设置页，可直接改：
 
 | 字段 | 说明 |
 | --- | --- |
+| `modelMode` | 模型来源：`dsh`（复用 DSH 模型，默认）/ `custom`（页面直填）/ `envFile` |
+| `dshProvider` / `dshModel` | 复用 DSH 时的 provider 与模型 id；留空=跟随当前默认模型 |
+| `customBaseUrl` / `customModel` / `customApiKey` / `customFamily` | 自定义模式的四项，页面直接填写 |
 | `runnerPath` | runner 入口路径；改动会在下次调用时重启 runner |
 | `envFile` | 模型 env 文件路径；下次拉起 runner 时重读，无需重启 |
 | `blockedUrlPatterns` | 每行一个正则源码；立即生效（`ui_open`/`ui_login` 前置校验 + `ctx.tools.guard`） |
+
+复用 DSH 模型的 provider/model 下拉来自 `ctx.remote.llm.listProviders()` / `discoverModels()`；远端不可用时自动降级为文本输入。
 
 保存走 `ctx.configForms`（Host 端 SettingsForms 的 revision-fenced 通道）：写一次、离开页面即丢弃草稿，与官方插件设置页同一约定。字段在 Host 端声明为 `.volatile()`，因此改完无需重载插件。
 

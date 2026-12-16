@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1] - 2026-12-16
+
+### Added
+
+- 设置页「模型来源」三选：**复用 DSH 已配置模型**（provider/model 下拉）、**自定义模型**（页面直填 Base URL/模型名/密钥/族别）、**env 文件**（高级）。
+- Host 端 `modelEnvFrom()` / `inferFamily()`：把设置解析成 `MIDSCENE_MODEL_*` 内联注入 runner；anthropic/google 协议与非视觉模型在调用前拒绝（`E_MODEL_PROTOCOL` / `E_MODEL_NOT_VISION`）；复用失败自动回退 env 文件并在结果里带 `note`。
+- `tests/model.test.mjs`（13 个用例：族别推断、三模式、协议/视觉拒绝、未声明 input 放行、configEditor 行挑选与合并）。
+
+### Changed
+
+- 复用 DSH 模型改为两级读取：先 `config` 服务（`resolveConfigByPackage`），拿不到时用 `configEditor.configuration()` 读同一份 provider 配置——profile 层插件拿不到 app 层的 `config` 服务（实测 `ctx.get('config')` 为 undefined，硬 inject 会让插件 pending），这样无需 env 文件也能复用。
+- 「未声明 input 的模型」不再误判为非视觉（SyncedConfig 的 models 常不带 input）。
+- 解析失败的 `note` 现在同时拼进 `summary`，调用方一眼能看到「这次走的是 env 文件」。
+
+- 用户不再需要理解或编辑 env 文件：默认在页面里选 DSH 里已配好的 provider+model 即可。
+- 版本策略：只递增 patch，patch 满 10 个或结构大改才升 minor。
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

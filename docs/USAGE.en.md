@@ -8,18 +8,17 @@ How to run this plugin end to end. Tool reference: README "Tools"; this file cov
 # one-time deps (~200MB: Playwright + Midscene)
 node plugins/dsh-midscene/scripts/setup.mjs
 
-# model config (never commit it)
-#   ~/.dsh/secrets/midscene-model.env
-MIDSCENE_MODEL_BASE_URL=https://<endpoint>/v1
-MIDSCENE_MODEL_API_KEY=<key>
-MIDSCENE_MODEL_NAME=<vision model>
-MIDSCENE_MODEL_FAMILY=<family>
+# configure the model in Settings -> Midscene UI:
+#   "Reuse a DSH model" -> pick provider + model (key/endpoint come from DSH)
+#   or "Custom model" -> fill endpoint / model / key / family directly
 
-# verify the model
+# verify the model (reads whatever the settings page saved)
 node plugins/dsh-midscene/runner/model-verify.mjs
 ```
 
-Start when `ui_status.model.ready` is true. The model must accept images; text-only models fail with `E_MODEL_NOT_CONFIGURED`.
+Start when `ui_status.model.ready` is true. The model must accept images: when reusing a DSH model, providers on the anthropic/google protocol and non-vision models are rejected up front (`E_MODEL_PROTOCOL` / `E_MODEL_NOT_VISION`).
+
+The settings page offers three model sources: reuse a DSH model (default), custom model (fill the fields in the page), or an env file (advanced; also used as automatic fallback when DSH resolution fails, with a `note` in the result).
 
 ## 2. Typical workflows
 
