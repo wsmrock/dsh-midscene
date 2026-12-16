@@ -56,10 +56,14 @@ const sections = Object.entries(groups)
 
 const changelog = readFileSync(changelogPath, 'utf8');
 const date = new Date().toISOString().slice(0, 10);
-const entry = `## [${version}] - ${date}\n\n${sections}\n\n`;
-const updated = changelog.includes('## [Unreleased]')
-  ? changelog.replace('## [Unreleased]\n', `## [Unreleased]\n\n${entry}`)
-  : changelog.replace(/(#[^\n]*\n\n[^\n]*\n\n)/, `$1${entry}`);
+// 手工维护的 Unreleased 优先：有内容就直接搬进新版本段，避免和自动生成的行重复。
+const unreleased = changelog.match(/## \[Unreleased\]\n\n([\s\S]*?)(?=\n## \[)/);
+const manual = unreleased ? unreleased[1].trim() : '';
+const body = manual || sections;
+const entry = `## [${version}] - ${date}\n\n${body}\n\n`;
+const updated = manual
+  ? changelog.replace(/## \[Unreleased\]\n\n[\s\S]*?(?=\n## \[)/, `## [Unreleased]\n\n## [${version}] - ${date}\n\n${body}\n`)
+  : changelog.replace('## [Unreleased]\n', `## [Unreleased]\n\n${entry}`);
 
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
 pkg.version = version;

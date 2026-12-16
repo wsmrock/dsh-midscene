@@ -702,7 +702,7 @@ async function handle(cmd, args = {}) {
         throw e;
       }
       ensureRun();
-      const dir = args.outDir || join(state.runDir, "video");
+      const dir = args.outDir ? resolve(WORKSPACE, String(args.outDir)) : join(state.runDir, "video");
       mkdirSync(dir, { recursive: true });
       writeRecordMeta(state.runDir, { runId: state.runId, dir });
       state.recordDir = dir;

@@ -4,16 +4,11 @@
 
 ## [Unreleased]
 
-## [0.5.6] - 2026-12-16
-
 ### 修复
 
-- fix: control tools honor session workspace; status never spawns runner in profile dir (#30)
+- `ui_record` 的 `outDir` 若是相对路径，视频路径与 `actions.jsonl` 里会记成相对路径（证据不好复核）。现在按工作区解析成绝对路径。
 
-### 文档
-
-- docs: correct 0.5.4 changelog (no screenshot viewport; record-meta in 75 tests) (#29)
-
+## [0.5.6] - 2026-12-16
 
 ### 修复
 
