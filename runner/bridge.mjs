@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
+import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let WORKSPACE = process.env.DSH_MIDSCENE_WORKSPACE
@@ -171,6 +172,15 @@ async function ensureAgent() {
   return state.agent;
 }
 
+async function pageState() {
+  try {
+    const text = await state.page.evaluate(() => document.body?.innerText?.slice(0, 2000) ?? "");
+    return { url: state.page.url(), text };
+  } catch {
+    return { url: state.page.url(), text: "" };
+  }
+}
+
 async function shot(tag, fullPage = false) {
   state.shotSeq += 1;
   const file = join(state.runDir, "screenshots", `${tag}-${String(state.shotSeq).padStart(3, "0")}.png`);
@@ -269,14 +279,41 @@ async function handle(cmd, args = {}) {
       const agent = await ensureAgent();
       const t0 = Date.now();
       let summary;
+      let retried = false;
+      let failure = null;
       if (args.back) summary = await agent.back();
-      else summary = await agent.act(args.prompt, {
-        deepThink: !!args.deepThink,
-        deepLocate: !!args.deepLocate,
+      else {
+        const opts = { deepThink: !!args.deepThink, deepLocate: !!args.deepLocate };
+        try {
+          summary = await agent.act(args.prompt, opts);
+        } catch (e) {
+          failure = e;
+        }
+        if (actNeedsReplan(failure, summary)) {
+          retried = true;
+          try {
+            summary = await agent.act(buildContextHint(await pageState(), args.prompt), opts);
+            failure = null;
+          } catch (e2) {
+            failure = e2;
+          }
+        }
+      }
+      const png = await shot("act").catch(() => null);
+      logAction({
+        tool: "act",
+        prompt: args.prompt || "(back)",
+        pageUrl: state.page.url(),
+        latencyMs: Date.now() - t0,
+        ok: !failure,
+        retried,
+        error: failure ? String(failure.message || failure) : undefined,
+        screenshot: png,
       });
-      const png = await shot("act");
-      logAction({ tool: "act", prompt: args.prompt || "(back)", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
-      return { summary, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+      if (failure) throw failure;
+      const out = { summary, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+      if (retried) out.note = "首次动作未生效，已带页面上下文自动重试一次";
+      return out;
     }
     case "tap": {
       if (!args.prompt) {
