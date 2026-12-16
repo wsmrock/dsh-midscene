@@ -279,6 +279,8 @@ class RunnerBridge {
       if (this.stderrTail.length > 40) this.stderrTail.shift();
     });
     const onGone = () => {
+      // 旧进程的退出事件可能晚于新进程启动，不能误判新进程已死。
+      if (this.child !== child) return;
       this.child = null;
       this.rl = null;
       this.failPending(new Error('midscene runner 意外退出：' + this.stderrTail.slice(-3).join(' ').slice(-400)));
