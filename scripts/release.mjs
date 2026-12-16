@@ -98,7 +98,23 @@ if (protectedMain) {
   run(`git switch -c ${branchName}`);
   run(`git push -u origin ${branchName}`);
   run(`gh pr create --title "chore(release): ${tagName}" --body "自动发布 ${tagName}（版本号与 CHANGELOG 由 scripts/release.mjs 生成）"`);
-  run('gh pr checks --watch --fail-fast');
+  // 刚建的 PR 可能还没挂上检查：先等状态出现，再等全部通过。
+  const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const readChecks = () => {
+    try { return JSON.parse(run(`gh pr view ${branchName} --json statusCheckRollup`)).statusCheckRollup ?? []; }
+    catch { return []; }
+  };
+  let checks = [];
+  for (let attempt = 0; attempt < 120 && checks.length === 0; attempt += 1) { sleep(3000); checks = readChecks(); }
+  if (checks.length === 0) throw new Error('PR 检查在 6 分钟内没有出现，请手动检查 Actions。');
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const pending = checks.filter((c) => !['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(String(c.conclusion)));
+    if (pending.length === 0) break;
+    const failed = pending.filter((c) => ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED'].includes(String(c.conclusion)));
+    if (failed.length > 0) throw new Error(`PR 检查失败：${failed.map((c) => c.name).join(', ')}`);
+    sleep(5000);
+    checks = readChecks();
+  }
   run('gh pr merge --squash --delete-branch');
   run('git switch main');
   run('git pull --ff-only');
