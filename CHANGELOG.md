@@ -17,17 +17,12 @@
 
 ## [0.5.4] - 2026-12-16
 
-### 修复
-
-- fix: m2-screenshot 超时收缩 + 录屏元数据跨进程 + pipeline dryRun (#25)
-
-
 ### 新增
 
 - `ui_pipeline` 支持 `dryRun`：只返回将要执行的命令与产物路径，不调用模型/浏览器、不落盘（triage 的一次 LLM 调用不再被误触发）。
 - `ui_record` 跨进程可靠性：录制元数据落 `runDir/record.json`，正常 stop/close 删除；runner 重启后 `ui_status` 用 `recordOrphan` 提示「上次录制未收尾、视频可能已丢失」。
 - 录屏产物统一命名 `<runId>.webm`（stop/close 时重命名），`ui_status` 新增 `activeRecording`。
-- 测试：`tests/record.test.mjs`（跨进程 record.json 识别与清理），单测 73/73。
+- 测试：`tests/record.test.mjs`（跨进程 record.json 识别/清理；元数据逻辑抽成 `runner/record-meta.mjs`，避免 CI 拉起 runner），单测 75/75。
 
 ### 修复
 
