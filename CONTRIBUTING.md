@@ -1,44 +1,63 @@
-# 贡献指南
+# 贡献与发布指南
 
-欢迎提交 issue 与 pull request。这个项目是 DeepSeek Harness 的本地插件，改动会直接作用于本机浏览器与文件，所以有些约定比其他项目更严格。
+本文档定义 dsh-midscene 的开发流程、版本语义与发布节奏。目标是：**main 始终可发布，发布只发生在"人确认过"的时刻**。
 
-## 开发环境
+## 1. 分支模型
 
-- Node.js：`^22.19.0 || >=24.0.0`。
-- 不需要安装依赖即可跑单测与语法检查（`node:test` 内置）。
-- 只有跑 golden 流水线才需要 `@midscene/web` 与 Playwright：在 `plugins/dsh-midscene` 下执行 `npm install`。
+- `main` 受保护：禁止直推，必须走 PR 且 CI 全绿。
+- 工作分支短命，从 `main` 开出、合入后删除：
+  - `feat/<主题>`：新能力（对应 minor）
+  - `fix/<主题>`：缺陷修复（对应 patch）
+  - `docs/<主题>`、`chore/<主题>`、`refactor/<主题>`：不改变用户可见行为，**不发版**
+- 合并方式统一 **squash merge**，提交信息用 Conventional Commits（`feat:` / `fix:` / `docs:` / `chore:` …），CHANGELOG 由它生成。
+- 紧急线上修复：从 `main` 开 `fix/hotfix-<主题>`，走 PR 加急合并，随后立即发 patch 版。
 
-## 本地检查
+## 2. 版本语义（2026-12-16 起，替代旧规则）
 
-提交前必须全绿：
+- 按 [语义化版本](https://semver.org/lang/zh-CN/) 的**意图**升位：
+  - 不兼容变更 → major（0.x 阶段可用 minor 承载结构级变更）
+  - 新增能力 → minor
+  - 缺陷修复 → patch
+- **废除**「只递增 patch、patch 满 10 才升 minor」的固定节奏：版本号表达变更性质，不表达提交数量。
+- 只有「用户可见、已复验」的变更才值得发版；纯文档、重构、CI 调整不发版。
+- 未经过用户复验的修复，用 pre-release（`vX.Y.Z-rc.N`，GitHub 标 pre-release）先发，确认后再发正式版。
+
+## 3. 发布流程（方案 A：手动触发）
+
+前提：`main` 干净、CI 绿、变更已在本地实测/被用户复验。
 
 ```bash
-node --check index.js
-node --check lib/policy.mjs
-node --check runner/lib/env.mjs
-node --check runner/bridge.mjs
-node --test "tests/*.test.mjs"
+git switch main && git pull
+node scripts/release.mjs --patch      # 或 --minor / --major / --version 0.4.0
 ```
 
-`npm test` 等价于最后一条。CI 在 Ubuntu/Windows × Node 22.19/24 的矩阵上跑同样的检查。
+脚本会：校验工作区干净 → 汇总上次 tag 以来的提交 → 生成 CHANGELOG 段落 → 升 `package.json` 版本 → 提交 `chore(release): vX.Y.Z` → 打 tag → 推送 `main` 与 tag。
 
-## 改动的边界
+推送 tag 后，`.github/workflows/release.yml` 自动：跑语法检查与单测 → `npm pack` → 用 CHANGELOG 对应段落作为 Release 说明 → 创建 GitHub Release 并挂上 tgz 包。**本地不再手动建 Release**。
 
-- **安全闸优先**：新增 `exec_ps` 白名单条目、放宽 URL 主机、修改 `blockedUrlPatterns`，都要在 PR 描述里说明为什么安全。
-- **不引入静默降级**：模型失败、浏览器不可达都返回 `ok:false` 的结构化错误，不吞异常。
-- **密钥只从 `~/.dsh/secrets/midscene-model.env` 读**，禁止写进仓库、测试样例、日志与 README。
-- **工具参数与返回值**是 DSH 侧的公开契约，改名或改字段视为破坏性变更，需要 CHANGELOG 记录。
+预发布：`node scripts/release.mjs --patch --prerelease`（生成 `vX.Y.Z-rc.1`，Release 自动标 pre-release）。
 
-## 提交信息
+## 4. PR 自检清单
 
-用中文或英文均可，前缀建议：
+- [ ] 只做一件事，标题符合 Conventional Commits
+- [ ] `node --check` 与 `npm test` 本地通过
+- [ ] 改了工具行为/配置项/文档时同步更新 README / USAGE / CHANGELOG（Unreleased）
+- [ ] 不提交 `node_modules/`、`_tmp/`、密钥与本地绝对路径
+- [ ] 涉及 GUI 的改动附截图或说明未复核原因
 
-- `feat:` 新工具/新能力
-- `fix:` 缺陷修复
-- `test:` 测试
-- `docs:` 文档
-- `chore:` 构建/杂项
+## 5. Release 说明模板
 
-## 安全
+```
+## 摘要
+一句话说明本次版本解决什么。
 
-发现安全问题时不要开公开 issue，按 [SECURITY.md](SECURITY.md) 私下报告。
+## 变更
+### 新增 / 修复 / 变更
+- …
+
+## 验证
+- CI：… / 真实调用：…
+
+## 安装
+npm i <tgz> 或 plugins/dsh-midscene 目录 link 安装
+```

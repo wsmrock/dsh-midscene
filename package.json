@@ -9,7 +9,8 @@
     "check": "node --check index.js && node --check lib/policy.mjs && node --check runner/lib/env.mjs && node --check runner/bridge.mjs",
     "ci": "node scripts/ci.mjs",
     "test:integration": "node scripts/integration.mjs",
-    "stats": "node scripts/stats.mjs"
+    "stats": "node scripts/stats.mjs",
+    "release": "node scripts/release.mjs"
   },
   "main": "index.js",
   "exports": {

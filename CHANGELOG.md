@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 工程
+
+- 发布流程改为方案 A：`main` 分支保护 + PR 模板 + `scripts/release.mjs` 手动发布 + tag 触发的 `release.yml` 自动建 Release。
+- 版本策略改为按语义化意图升位（feat→minor、fix→patch、破坏性→major），废除「patch 满 10 升 minor」的固定节奏，详见 `CONTRIBUTING.md`。
+- 仓库公开后确认零 fork，历史按发布模型重写：每个版本一个 Conventional Commits 提交、tag 名不变、Release 说明统一模板。
+
 ## [0.3.2] - 2026-12-16
 
 ### Fixed
@@ -25,8 +33,6 @@
 - 解析失败的 `note` 现在同时拼进 `summary`，调用方一眼能看到「这次走的是 env 文件」。
 
 - 用户不再需要理解或编辑 env 文件：默认在页面里选 DSH 里已配好的 provider+model 即可。
-- 版本策略：只递增 patch，patch 满 10 个或结构大改才升 minor。
-
 ## [0.3.0] - 2026-12-16
 
 ### Added
