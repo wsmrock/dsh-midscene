@@ -1,6 +1,6 @@
 {
   "name": "dsh-midscene",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "DeepSeek Harness 插件：用自然语言看屏、操作与断言浏览器（Playwright + Midscene），附只读命令与接口核对工具。",
   "type": "module",
   "scripts": {
@@ -14,6 +14,7 @@
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
@@ -21,6 +22,7 @@
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "locale",
     "assets",
@@ -43,6 +45,12 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "icon": "./assets/icon.svg",

@@ -2,6 +2,20 @@
 
 本文件记录每个发布版本实际验证过的环境与场景。只写跑过并看到结果的内容。
 
+## v0.3.0（2026-12-16）
+
+**结论：通过。**（设置页在 GUI 内的目视复核未做，见「未复核」）
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 单元测试 | 42/42 通过 | `node --test "tests/*.test.mjs"`，新增 `tests/config.test.mjs`（3 例） |
+| Host Config 投影 | `status=schema`，三个字段带 `x-cordis.volatile: true` | `cordis_inspect(Config.listConfigs, {name:'dsh-midscene'})` |
+| client 注册 | `settings.section` occupants 含 `{id:'midscene', order:55, active:true}` | `cordis_inspect(Slots.listSubTree, {root:'settings.section'})` |
+| 重载后工具可用 | `ui_status` 正常，runDir 落在工作区 `_tmp/midscene_run/<runId>` | 本会话重载（disable→enable）后调用 |
+| 语法 | `node --check index.js`、`node --check client.js` 通过 | 本地 |
+
+**未复核**：本机 GUI（`http://127.0.0.1:5497`）有登录墙，未能目视点开「设置 → Midscene UI」并保存一次；写入链路依据 `ConfigForms` 契约（`mutate(ops, revision)`）与 Host 端 schema 投影，未做 GUI 端到端点击验证。
+
 ## v0.2.3（2026-12-15）
 
 ### 详情页渲染（G1 收尾）

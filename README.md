@@ -117,6 +117,20 @@ MIDSCENE_MODEL_FAMILY=deepseek
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
 | 环境变量 `DSH_MIDSCENE_DISABLE` | 未设置 | 设为 `1` 时不注册任何 `ui_*` 工具（应急熔断），`exec_ps`/`exec_http` 保留 |
 
+### 设置页（0.3.0）
+
+插件自带一个 client 半身（`client.js`），在 **设置 → Midscene UI** 注册一个设置页，可直接改：
+
+| 字段 | 说明 |
+| --- | --- |
+| `runnerPath` | runner 入口路径；改动会在下次调用时重启 runner |
+| `envFile` | 模型 env 文件路径；下次拉起 runner 时重读，无需重启 |
+| `blockedUrlPatterns` | 每行一个正则源码；立即生效（`ui_open`/`ui_login` 前置校验 + `ctx.tools.guard`） |
+
+保存走 `ctx.configForms`（Host 端 SettingsForms 的 revision-fenced 通道）：写一次、离开页面即丢弃草稿，与官方插件设置页同一约定。字段在 Host 端声明为 `.volatile()`，因此改完无需重载插件。
+
+> 说明：以「目录 link」方式安装时，Host 端 Schemastery 会退回 `~/.dsh/profiles/*/node_modules` 下的副本加载；若 profile 里没有该包，设置页显示「配置未暴露」，但工具照常可用。
+
 ## 架构
 
 ```
@@ -133,6 +147,7 @@ DSH 宿主进程
 - 子进程环境只带从 `envFile` 读到的 `MIDSCENE_MODEL_*`，宿主环境保持干净。
 - 一个插件进程只跑一个 runner；`open` 建会话，`close` 销毁，跨调用 `runId` 不变，避免误接错页面。
 - `ui_act` 的 `timeoutMs` 收敛到 5–100s，未传取配置；`ui_close` 未打开会话时返回 `E_INVALID_STATE`。
+- client 半身（`client.js`）只做设置页：经 `ctx.configForms` 读写本行 volatile 配置，不接触浏览器与模型。
 
 ## 安全模型
 

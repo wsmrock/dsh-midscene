@@ -95,6 +95,18 @@ node scripts/stats.mjs --json     # 结构化输出
 
 `ui_assert` 是失败率最高的工具（重试语义决定），排查时先看它的 `prompt` 与截图，再看 `error` 行。
 
+## 4.6 设置页
+
+设置 → **Midscene UI**（order 55）可直接改三项，保存后立即生效：
+
+| 字段 | 生效时机 |
+| --- | --- |
+| `envFile` 模型 env 文件 | 下次拉起 runner 时重读（不用重载插件） |
+| `blockedUrlPatterns` 只读红线 | 立即：`ui_open`/`ui_login` 前置校验 + `ctx.tools.guard` |
+| `runnerPath` runner 入口 | 立即重启 runner；已打开的浏览器不受影响 |
+
+留空＝恢复默认。设置页只写一次、离开即丢弃草稿；改行 id 时要同步改 `cordis.patch.yml` 与 `client.js` 的 `ENTRY_ID`。
+
 ## 5. 故障排查
 
 | 现象 | 原因 | 处置 |

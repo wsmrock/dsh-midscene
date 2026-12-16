@@ -12,10 +12,10 @@
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEFAULT_BLOCKED_URL_PATTERNS,
   DEFAULT_HTTP_HOSTS,
@@ -28,6 +28,60 @@ import { parseCredentials, missingCreds } from './lib/creds.mjs';
 
 export const name = 'midscene';
 export const inject = ['tools'];
+
+/**
+ * 可选加载 Schemastery：插件以目录 link 安装时裸导入解析不到，退回 profile 内的副本；
+ * 都失败则 Config 为 undefined（插件照常工作，只是设置面板不可用）。
+ */
+async function loadSchemastery() {
+  try {
+    return (await import('@deepseek-ai/schemastery')).default;
+  } catch {
+    // 继续尝试 profile 内的副本
+  }
+  const profileDir = process.env.DSH_PROFILE_DIR;
+  const candidates = [];
+  if (profileDir) candidates.push(profileDir);
+  try {
+    const root = join(homedir(), '.dsh', 'profiles');
+    for (const entry of readdirSync(root)) candidates.push(join(root, entry));
+  } catch {
+    // 读不到 profiles 目录就只试显式声明的那一个
+  }
+  for (const dir of candidates) {
+    const file = join(dir, 'node_modules', '@deepseek-ai', 'schemastery', 'lib', 'index.mjs');
+    try {
+      return (await import(pathToFileURL(file).href)).default;
+    } catch {
+      // 忽略：没有 schema 也能工作
+    }
+  }
+  return null;
+}
+
+const schema = await loadSchemastery();
+
+/**
+ * Host Config 契约。volatile 字段可被设置面板（settings）投影并原地更新，
+ * 读取时用 `.get()`；未声明 Settings 面板的字段保持普通值。
+ */
+export const Config = schema
+  ? schema.object({
+    /** 工作区根（缺省为进程 cwd）。 */
+    workspace: schema.string(),
+    /** runner 入口路径（缺省 plugins/dsh-midscene/runner/bridge.mjs）。 */
+    runnerPath: schema.string().volatile(),
+    /** Midscene 模型 env 文件路径（缺省 ~/.dsh/secrets/midscene-model.env）。 */
+    envFile: schema.string().volatile(),
+    /** 只读红线 URL 正则（每项为正则源码），命中即拒绝打开/登录。 */
+    blockedUrlPatterns: schema.array(schema.string()).volatile(),
+  })
+  : undefined;
+
+/** 读取 volatile 配置引用或普通值。 */
+export function configValue(value) {
+  return value && typeof value.get === 'function' ? value.get() : value;
+}
 
 const DEFAULT_ENV_FILE = join(homedir(), '.dsh', 'secrets', 'midscene-model.env');
 const DEFAULT_CRED_FILE = join(homedir(), '.dsh', 'secrets', 'ecloud-ram-<account>.txt');
@@ -100,6 +154,24 @@ class RunnerBridge {
       throw err;
     }
     this.workspace = next;
+  }
+
+  /**
+   * 应用最新配置（设置面板可改）。runner 已启动且入口路径变化时先停掉，
+   * 下次调用用新入口重启；env 文件在每次 spawn 时重读，无需重启。
+   */
+  useSettings(settings) {
+    if (!settings) return;
+    if (typeof settings.envFile === 'string' && settings.envFile.trim() !== '') {
+      this.envFile = resolve(settings.envFile);
+    }
+    if (typeof settings.runnerPath === 'string' && settings.runnerPath.trim() !== '') {
+      const next = resolve(settings.runnerPath);
+      if (next !== this.runnerPath) {
+        if (this.child) this.stop();
+        this.runnerPath = next;
+      }
+    }
   }
 
   failPending(err) {
@@ -1016,11 +1088,21 @@ function blockedUrlReason(url, patterns) {
   return null;
 }
 
+/** 把配置项（数组或字符串源码）规范成 RegExp 列表。 */
+export function patternList(values, fallback = DEFAULT_BLOCKED) {
+  const source = Array.isArray(values) && values.length > 0 ? values : fallback;
+  return source.map((p) => (p instanceof RegExp ? p : new RegExp(String(p))));
+}
+
 
 export function apply(ctx, config = {}) {
-  const workspace = resolve(config.workspace || process.cwd());
-  const runnerPath = resolve(config.runnerPath || DEFAULT_RUNNER_PATH);
-  const envFile = resolve(config.envFile || DEFAULT_ENV_FILE);
+  const settingsNow = () => ({
+    runnerPath: resolve(configValue(config.runnerPath) || DEFAULT_RUNNER_PATH),
+    envFile: resolve(configValue(config.envFile) || DEFAULT_ENV_FILE),
+    blocked: patternList(configValue(config.blockedUrlPatterns)),
+  });
+  const workspace = resolve(configValue(config.workspace) || process.cwd());
+  const { runnerPath, envFile } = settingsNow();
   if (!existsSync(runnerPath)) {
     ctx.logger?.warn?.(`[dsh-midscene] runner 不存在：${runnerPath}`);
   } else if (!existsSync(RUNNER_DEPS_DIR)) {
@@ -1057,10 +1139,18 @@ export function apply(ctx, config = {}) {
       }
       const ws = workspaceOf(exec);
       if (ws) bridge.useWorkspace(ws);
+      bridge.useSettings(settingsNow());
+      if (tool.name === 'ui_open' || tool.name === 'ui_login') {
+        const a = args || {};
+        const target =
+          typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
+        const reason = blockedUrlReason(target, settingsNow().blocked);
+        if (reason) throw Object.assign(new Error(reason), { __class: 'E_BLOCKED_URL' });
+      }
       return run.call(tool, args, exec);
     };
   }
-  const execTools = buildExecTools({ ...config, blockedUrlPatterns: config.blockedUrlPatterns || DEFAULT_BLOCKED }, workspace);
+  const execTools = buildExecTools({ ...config, blockedUrlPatterns: settingsNow().blocked }, workspace);
   const all = [...activeUiTools, ...execTools];
   if (config.enableExecDb) {
     ctx.logger?.info?.('[dsh-midscene] enableExecDb 已开启，但 exec_db 尚未实现，跳过注册');
@@ -1072,11 +1162,6 @@ export function apply(ctx, config = {}) {
       output: definition.output ?? { schema: { type: 'object', additionalProperties: true } },
     }));
   }
-  const guardPatterns = (
-    Array.isArray(config.blockedUrlPatterns) && config.blockedUrlPatterns.length > 0
-      ? config.blockedUrlPatterns
-      : DEFAULT_BLOCKED
-  ).map((p) => (p instanceof RegExp ? p : new RegExp(String(p))));
   if (typeof ctx.tools.guard === 'function') {
     const guardDisposer = ctx.tools.guard((exec) => {
       const name = exec?.definition?.name;
@@ -1084,7 +1169,7 @@ export function apply(ctx, config = {}) {
       const a = exec.arguments || {};
       const url =
         typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
-      return blockedUrlReason(url, guardPatterns) ?? undefined;
+      return blockedUrlReason(url, settingsNow().blocked) ?? undefined;
     });
     if (typeof guardDisposer === 'function') disposers.push(guardDisposer);
   }

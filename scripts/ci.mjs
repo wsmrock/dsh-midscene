@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
-const SYNTAX_FILES = ['index.js', 'lib/policy.mjs', 'runner/lib/env.mjs', 'runner/bridge.mjs'];
+const SYNTAX_FILES = ['index.js', 'client.js', 'lib/policy.mjs', 'runner/lib/env.mjs', 'runner/bridge.mjs'];
 const results = [];
 
 function run(name, command, args, options = {}) {
@@ -53,7 +53,7 @@ for (const file of SYNTAX_FILES) {
   const problems = [];
   if (!pkg.dsh?.bundle?.patch) problems.push('缺少 dsh.bundle.patch');
   if (!pkg.exports?.['./cordis.patch.yml']) problems.push('缺少 cordis.patch.yml 导出');
-  const required = ['index.js', 'index.d.ts', 'cordis.patch.yml', 'runner/bridge.mjs', 'runner/model-verify.mjs', 'runner/package.json', 'pipelines', 'scripts', 'lib', 'docs', 'locale', 'assets', 'README.md', 'README.en.md'];
+  const required = ['index.js', 'client.js', 'index.d.ts', 'cordis.patch.yml', 'runner/bridge.mjs', 'runner/model-verify.mjs', 'runner/package.json', 'pipelines', 'scripts', 'lib', 'docs', 'locale', 'assets', 'README.md', 'README.en.md'];
   const missing = required.filter((entry) => !pkg.files?.includes(entry));
   if (missing.length > 0) problems.push(`files 白名单缺少 ${missing.join(',')}`);
   if ((pkg.files ?? []).some((entry) => String(entry).includes('node_modules'))) problems.push('files 不应包含 node_modules');

@@ -46,6 +46,18 @@ node plugins/dsh-midscene/runner/model-verify.mjs
 
 All tools return `{ ok, runId, durationMs, summary, screenshot?, reportPath?, error?, data }`. Failures never throw; `error.class` tells what happened (`E_INVALID_STATE`, `E_BLOCKED_URL`, `E_ACT_STUCK`, `E_MODEL_NOT_CONFIGURED`, …).
 
+## Settings page
+
+Since 0.3.0 the plugin ships a client half (`client.js`) that registers **Settings → Midscene UI** (`settings.section`, id `midscene`, order 55). It edits three volatile config fields through `ctx.configForms` (revision-fenced, save once, drafts dropped on leave):
+
+| Field | Takes effect |
+| --- | --- |
+| `envFile` | next runner spawn (no reload needed) |
+| `blockedUrlPatterns` | immediately (pre-check on `ui_open`/`ui_login` + `ctx.tools.guard`) |
+| `runnerPath` | restarts the runner on next call |
+
+Empty means "use the default". If the plugin is installed as a directory link, Schemastery loads from `~/.dsh/profiles/*/node_modules`; when absent, the settings page reports "not exposed" while the tools keep working.
+
 ## Safety model
 
 - Browser runs locally with your own Chrome; Midscene screenshots are sent to the configured model endpoint on every step. Do not use it on pages you may not share with that endpoint.

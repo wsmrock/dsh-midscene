@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- 设置页（`client.js` + `settings.section`，id=`midscene`）：可直接编辑 `runnerPath`、`envFile`、`blockedUrlPatterns`；写入走 `ctx.configForms`（revision-fenced，保存一次、离开即丢弃草稿）。
+- Host Config 契约（Schemastery，三个字段 `.volatile()`）：改动立即生效——guard/`ui_open` 用最新红线正则，env 文件下次拉起 runner 时重读，runner 入口变化会重启 runner。
+- `configValue()`/`patternList()` 导出与 `tests/config.test.mjs`（42 个单测）。
+
+### Changed
+
+- `apply()` 每次 UI 调用前调用 `bridge.useSettings(...)`，读取 volatile 配置的当前值。
+- Schemastery 改为「裸导入 → profile 副本」的降级加载：以目录 link 安装时不再因解析失败而无法加载；两者都不可用时 Config 为 undefined，工具照常工作、设置页提示不可用。
+
 ## [0.2.3] - 2026-12-15
 
 ### Added
