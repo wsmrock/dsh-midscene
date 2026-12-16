@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-16
+
+### Fixed
+
+- **跨工作区死锁**：`ui_close` / `ui_status` 不再经过工作区门禁与模型解析，切到别的工作区后可先用 `ui_close` 解锁再重开（此前两者都被门禁拦住，只能杀进程）。
+- `ui_status` 在跨工作区时不再抛错，改为返回 `workspace` / `sessionWorkspace` / `mismatch` 供调用方决策。
+
+### Security
+
+- `ui_act` / `ui_tap` / `ui_input` 执行后复核 `page.url()`，进入红线地址（金额/订单/退款/导出类）时返回 `E_BLOCKED_URL_AFTER_ACTION`，不再静默放行。
+- `ui_upload.files`、`ui_screenshot.outPath`、`ui_record.outDir` 限定在当前工作区内，越界返回 `E_INVALID_INPUT`。
+- `engines.dsh` 收紧为 `>=0.3.0-rc.2 <0.4.0`：DSH 升级后不再静默加载，需按 `docs/compatibility.md` §4 冒烟后再放宽。
+- 说明：`MIDSCENE_MODEL_*` 环境变量本身即可直读（作业进程继承），无需 env 文件；env 文件仅作兜底。
+
+### Docs
+
+- `docs/compatibility.md` 工具面数量 19 → 20。
+
+
 ## [0.4.1] - 2026-12-16
 
 ### 修复

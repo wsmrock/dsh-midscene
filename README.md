@@ -43,9 +43,11 @@ node scripts/setup.mjs            # 只想检查不安装：node scripts/setup.m
 
 # 2) 写模型配置（见下一节）
 
-# 3) 在 DSH 会话里安装插件
+# 3) 在 DSH 会话里安装插件（日常用 Release .tgz；目录 link 仅开发用）
 plugin_manager install_bundle <本目录绝对路径>
 ```
+
+> 日常使用请装 GitHub Release 里的 `dsh-midscene-<版本>.tgz`；`link:` 指向开发目录，仓库移动/重命名/换机即失效。
 
 插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 20 个工具（18 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
 
@@ -109,15 +111,15 @@ npm run test:integration  # 真开浏览器跑两步：本地静态页（离线�
 | `exec_ps` | 白名单命令 | `command`、`timeoutMs` |
 | `exec_http` | 只读接口核对；`data.requestMethod` 为最终请求方法（含 302 后） | `url`、`method`（默认 GET）、`headers` |
 
-所有工具返回统一壳：`{ ok, runId, durationMs, summary, screenshot?, reportPath?, error?, data }`。失败不抛异常，渲染时自动追加 `error: <class>: <message>` 行；`error.class` 取值如 `E_INVALID_STATE`、`E_INVALID_INPUT`、`E_BLOCKED_COMMAND`、`E_BLOCKED_URL`、`E_MODEL_NOT_CONFIGURED`、`E_ACT_STUCK`（act 跑满 20 轮规划仍未落地，目标多为灰置/不可交互项）；登录链路另见 `E_RISK_CONTROL`、`E_LOGIN_REJECTED`、`E_LOGIN_TIMEOUT`、`E_PASSWORD_RESET_REQUIRED`。
+所有工具返回统一壳：`{ ok, runId, durationMs, summary, screenshot?, reportPath?, error?, data }`。失败不抛异常，渲染时自动追加 `error: <class>: <message>` 行；`error.class` 取值如 `E_INVALID_STATE`、`E_INVALID_INPUT`、`E_BLOCKED_COMMAND`、`E_BLOCKED_URL`、`E_BLOCKED_URL_AFTER_ACTION`（act/tap/input 执行后页面进入红线地址）、`E_MODEL_NOT_CONFIGURED`、`E_ACT_STUCK`（act 跑满 20 轮规划仍未落地，目标多为灰置/不可交互项）；登录链路另见 `E_RISK_CONTROL`、`E_LOGIN_REJECTED`、`E_LOGIN_TIMEOUT`、`E_PASSWORD_RESET_REQUIRED`。
 
 ## 配置项
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `envFile` | `~/.dsh/secrets/midscene-model.env` | 模型配置来源；也可配 `env()` 引用 |
+| `envFile` | `~/.dsh/secrets/midscene-model.env` | 模型配置来源；也可配 `env()` 引用。进程环境里已有的 `MIDSCENE_MODEL_*` 优先于文件 |
 | `credFile` | `~/.dsh/secrets/ecloud-ram-<account>.txt` | `ui_login` 默认凭据来源；也可在工具参数里直接传 |
-| `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验：非 http(s) 或命中即拒绝，浏览器不会触达页面 |
+| `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验；`ui_act`/`ui_tap`/`ui_input` 执行后再复核一次 `page.url()`，命中返回 `E_BLOCKED_URL_AFTER_ACTION` |
 | `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
 | 环境变量 `DSH_MIDSCENE_DISABLE` | 未设置 | 设为 `1` 时不注册任何 `ui_*` 工具（应急熔断），`exec_ps`/`exec_http` 保留 |

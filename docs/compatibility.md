@@ -49,8 +49,8 @@ Client 侧（`client.js`）：
 # 0) 静态门（插件侧契约）
 npm run compat
 
-# 1) 工具面（19 个，含 ui_login/ui_record/exec_ps/exec_http）
-#    在会话里调 ui_status，应显示 version 0.3.x、tools 19、model ready
+# 1) 工具面（20 个，含 ui_login/ui_record/ui_upload/exec_ps/exec_http）
+#    在会话里调 ui_status，应显示 version 0.4.x、tools 20、model ready
 
 # 2) 浏览器链路
 ./_tmp/bridge-call.mjs open --url https://example.com --viewport 1600x900
@@ -58,6 +58,9 @@ npm run compat
 
 # 3) 红线拦截
 ./_tmp/bridge-call.mjs open --url file:///C:/Windows/win.ini   # 必须 E_BLOCKED_URL
+
+# 3b) 跨工作区解锁（0.4.2 起）
+#     在 A 工作区起 runner → 切 B 工作区：ui_status 返回 mismatch 不抛错，ui_close 能成功关闭
 
 # 4) 设置页
 #    设置 → Midscene UI → provider 下拉应有项、模型可选、保存无报错

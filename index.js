@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEFAULT_BLOCKED_URL_PATTERNS,
@@ -1005,7 +1005,7 @@ function buildUiTools(bridge, config) {
   tools.push({
     name: 'ui_close',
     isConcurrencySafe: () => false,
-    description: '关闭浏览器与 Midscene 会话，释放 Chrome 进程。keepState 预留（当前实现总是关闭）。',
+    description: '关闭浏览器与 Midscene 会话，释放 Chrome 进程。跨工作区被门禁拦住时可直接用它解锁（0.4.2 起 close/status 不受工作区校验）。keepState 预留（当前实现总是关闭）。',
     parameters: compileParameters({
       keepState: { type: 'boolean', description: '预留参数，当前未生效。' },
     }),
@@ -1284,6 +1284,19 @@ export function patternList(values, fallback = DEFAULT_BLOCKED) {
 }
 
 
+/** `ui_close` / `ui_status` 不受工作区门禁约束：跨工作区切换时它们是唯一的解锁手段。 */
+export function isControlTool(name) {
+  return name === 'ui_close' || name === 'ui_status';
+}
+
+/** 目标路径是否落在 root 目录内（含 root 自身与子目录）。 */
+export function withinRoot(root, target) {
+  if (typeof target !== 'string' || target.trim() === '') return false;
+  if (typeof root !== 'string' || root.trim() === '') return false;
+  const rel = relative(resolve(root), resolve(target.trim()));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
 export function apply(ctx, config = {}) {
   const settingsNow = () => ({
     runnerPath: resolve(configValue(config.runnerPath) || DEFAULT_RUNNER_PATH),
@@ -1371,6 +1384,8 @@ export function apply(ctx, config = {}) {
   };
   const uiTools = buildUiTools(bridge, config);
   const activeUiTools = disabled ? [] : uiTools;
+  const CONTROL_TOOLS = new Set(['ui_close', 'ui_status']);
+  const PATH_ARGS = { ui_upload: 'files', ui_screenshot: 'outPath', ui_record: 'outDir' };
   for (const tool of activeUiTools) {
     const run = tool.execute;
     tool.execute = async (args, exec) => {
@@ -1379,34 +1394,81 @@ export function apply(ctx, config = {}) {
           __class: 'E_RUNNER_DEPS_MISSING',
         });
       }
+      const control = CONTROL_TOOLS.has(tool.name);
       const ws = workspaceOf(exec);
-      if (ws) bridge.useWorkspace(ws);
       const settings = settingsNow();
-      let modelEnv;
-      try {
-        modelEnv = await modelEnvNow();
-      } catch (err) {
-        throw Object.assign(new Error(err?.message || '模型配置不可用'), { __class: err?.code || 'E_MODEL_NOT_CONFIGURED' });
-      }
-      if (process.env.DSH_MIDSCENE_DEBUG === '1') {
+      let modelEnv = null;
+      if (!control) {
+        if (ws) bridge.useWorkspace(ws);
         try {
-          appendFileSync(
-            join(workspace, '_tmp', 'midscene-model-resolve.log'),
-            `${new Date().toISOString()}\t${JSON.stringify({ source: modelEnv.source, model: modelEnv.model || null, warning: modelEnv.warning || null })}\n`,
-          );
-        } catch {
-          // 诊断日志失败不影响调用
+          modelEnv = await modelEnvNow();
+        } catch (err) {
+          throw Object.assign(new Error(err?.message || '模型配置不可用'), { __class: err?.code || 'E_MODEL_NOT_CONFIGURED' });
+        }
+        if (process.env.DSH_MIDSCENE_DEBUG === '1') {
+          try {
+            appendFileSync(
+              join(workspace, '_tmp', 'midscene-model-resolve.log'),
+              `${new Date().toISOString()}\t${JSON.stringify({ source: modelEnv.source, model: modelEnv.model || null, warning: modelEnv.warning || null })}\n`,
+            );
+          } catch {
+            // 诊断日志失败不影响调用
+          }
+        }
+        bridge.useSettings({ runnerPath: settings.runnerPath, modelEnv });
+        if (tool.name === 'ui_open' || tool.name === 'ui_login') {
+          const a = args || {};
+          const target =
+            typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
+          const reason = blockedUrlReason(target, settingsNow().blocked);
+          if (reason) throw Object.assign(new Error(reason), { __class: 'E_BLOCKED_URL' });
+        }
+        // P1：上传文件与证据落盘只允许写进当前工作区
+        const field = PATH_ARGS[tool.name];
+        if (field) {
+          const value = args?.[field];
+          const list = Array.isArray(value) ? value : typeof value === 'string' && value.trim() ? [value] : [];
+          const rootDir = ws || bridge.workspace;
+          for (const item of list) {
+            if (!withinRoot(rootDir, item)) {
+              throw Object.assign(new Error(`${tool.name} 的 ${field} 只能位于当前工作区内：${item}`), {
+                __class: 'E_INVALID_INPUT',
+              });
+            }
+          }
         }
       }
-      bridge.useSettings({ runnerPath: settings.runnerPath, modelEnv });
-      if (tool.name === 'ui_open' || tool.name === 'ui_login') {
-        const a = args || {};
-        const target =
-          typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
-        const reason = blockedUrlReason(target, settingsNow().blocked);
-        if (reason) throw Object.assign(new Error(reason), { __class: 'E_BLOCKED_URL' });
-      }
       const result = await run.call(tool, args, exec);
+      if (tool.name === 'ui_status' && result && result.data && typeof result.data === 'object') {
+        const sessionWorkspace = ws || null;
+        result.data = {
+          ...result.data,
+          sessionWorkspace,
+          workspace: bridge.workspace,
+          mismatch: !!bridge.child && !!sessionWorkspace && resolve(sessionWorkspace) !== resolve(bridge.workspace),
+        };
+      }
+      if (tool.name === 'ui_close' && ws) {
+        try {
+          bridge.useWorkspace(ws);
+        } catch {
+          // close 后仍失败只可能是竞态，忽略
+        }
+      }
+      if (control) return result;
+      // P1：动作执行后再复核一次地址，防止 act/tap/input 绕过开屏红线
+      const url = result?.data?.url;
+      if (url && (tool.name === 'ui_act' || tool.name === 'ui_tap' || tool.name === 'ui_input')) {
+        const reason = blockedUrlReason(url, settings.blocked);
+        if (reason) {
+          return {
+            ...result,
+            ok: false,
+            error: { class: 'E_BLOCKED_URL_AFTER_ACTION', message: `动作已执行，但页面进入了受限地址：${reason}` },
+            summary: `动作已执行，但页面进入了受限地址，请人工确认：${url}`,
+          };
+        }
+      }
       // 告诉调用方这次用的哪个模型来源（便于自助排查，不泄露密钥）。
       if (result && typeof result === 'object' && result.data && typeof result.data === 'object') {
         result.data = {
@@ -1422,6 +1484,7 @@ export function apply(ctx, config = {}) {
       return result;
     };
   }
+
   const execTools = buildExecTools({ ...config, blockedUrlPatterns: settingsNow().blocked }, workspace);
   const all = [...activeUiTools, ...execTools];
   if (config.enableExecDb) {
