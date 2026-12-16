@@ -167,6 +167,12 @@ node --test "tests/*.test.mjs"
 └─ .github/workflows/    # CI
 ```
 
+## 运行指标
+
+`npm run stats` 从 `actions.jsonl` 汇总调用量、成功率、p50/p95 延迟与失败分布，`--json` 输出机器可读结果；`--dir <runDir>` 只看单轮。实测 55 轮 196 次调用，成功率 96.9%，p50 3.0s / p95 12.4s（`ui_assert` 63%，其余 100%）。
+
+类型面：包内附 `index.d.ts`，声明 `apply`、`RunnerBridge`、`buildUiTools`、`buildExecTools`、`blockedUrlReason` 等导出。
+
 ## 已知限制
 
 - 只支持 Playwright 浏览器（Chrome/Chromium），不支持系统级桌面操作。

@@ -2,6 +2,17 @@
 
 本文件记录每个发布版本实际验证过的环境与场景。只写跑过并看到结果的内容。
 
+## v0.2.3（2026-12-15）
+
+### 详情页渲染（G1 收尾）
+
+- 以 asar 源码核实：`dsh-plugin-manager/lib/types/bundle-detail.js` 的 `readBundleDocument` 以 `meta.detail` 作为包根相对路径读文件（缺省回退 README），`detailImage` 按「相对文档路径」解析图片；`dsh-client-ui-plugin-manager/lib/client.js` 的 `BundleDetailSection` 消费 `loadDetail`/`detailImage`。当前 `docs/DETAIL.md`、`docs/DETAIL.zh.md` 与 `docs/assets/preview.svg` 路径符合该规则。
+- **未复核项（诚实标注）**：GUI 内详情页实际渲染未目视确认——`http://127.0.0.1:13465` 落在「连接到此 Host」登录墙，无法在浏览器中打开插件详情面板；如需目视复核，用桌面端应用查看「设置 → 插件」中的 dsh-midscene 详情。
+
+### 运行指标（G8）
+
+- `npm run stats` 实测 55 轮 196 次调用：成功率 96.9%，p50 3.0s、p95 12.4s；`ui_assert` 63%，其余工具 100%。
+
 ## v0.2.2（2026-12-15）
 
 | 项 | 值 |

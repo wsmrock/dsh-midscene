@@ -84,6 +84,17 @@ pipeline 依赖 runDir（`_tmp/midscene_run/<runId>`），不要跨 run 拼接�
 - `_tmp/midscene_run/<runId>/actions.jsonl`：每步一行，含 `seq`（连续）、`tool`、`ok`、`latencyMs`、`screenshot`。
 - `_tmp/midscene_run/<runId>/midscene/report/playwright-*.html`：Midscene 原生报告（体积可达数十 MB，归档前瘦身）。
 
+## 4.5 运行指标
+
+`npm run stats`（或 `node scripts/stats.mjs --dir _tmp/midscene_run/<runId>`）输出调用量、成功率、p50/p95 与失败分布；`--json` 给机器读。
+
+```bash
+node scripts/stats.mjs            # 汇总工作区全部 run
+node scripts/stats.mjs --json     # 结构化输出
+```
+
+`ui_assert` 是失败率最高的工具（重试语义决定），排查时先看它的 `prompt` 与截图，再看 `error` 行。
+
 ## 5. 故障排查
 
 | 现象 | 原因 | 处置 |

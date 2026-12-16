@@ -83,6 +83,10 @@ Pipelines take a runDir (`_tmp/midscene_run/<runId>`); never mix runs.
 - `_tmp/midscene_run/<runId>/actions.jsonl` — one row per step with continuous `seq`, `tool`, `ok`, `latencyMs`.
 - `_tmp/midscene_run/<runId>/midscene/report/playwright-*.html` — native Midscene report (can reach tens of MB).
 
+## 4.5 Run metrics
+
+`npm run stats` (or `node scripts/stats.mjs --dir _tmp/midscene_run/<runId>`) reports call counts, success rate, p50/p95 latency and failure distribution; `--json` for machine use.
+
 ## 5. Troubleshooting
 
 | Symptom | Cause | Fix |

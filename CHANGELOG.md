@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.3] - 2026-12-15
+
+### Added
+
+- `scripts/stats.mjs`（`npm run stats`）：从 `actions.jsonl` 汇总调用量、成功率、p50/p95 延迟与失败分布，`--json` 输出机器可读结果；`tests/stats.test.mjs` 覆盖解析、分位、汇总与跨轮合并。
+- `index.d.ts` 声明文件：导出 `apply`、`RunnerBridge`、`buildUiTools`、`buildExecTools`、`blockedUrlReason` 等，`package.json` 增 `types` 与 `files` 项。
+- 运行指标段（README「运行指标」、USAGE 4.5）。
+
+### Changed
+
+- 详情渲染核实结论记入 `docs/VALIDATION.md`：以 asar 源码为准，`meta.detail` 为相对包根的路径、图片按文档相对路径解析；GUI 内实际渲染因登录墙未能目视复核，已标注未复核项。
+
 ## [0.2.2] - 2026-12-15
 
 ### Changed
