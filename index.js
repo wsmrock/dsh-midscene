@@ -257,6 +257,10 @@ class RunnerBridge {
     return env;
   }
 
+  hasChild() {
+    return !!this.child;
+  }
+
   ensureChild() {
     if (this.child) return this.child;
     const env = this.childEnv();
@@ -1585,8 +1589,24 @@ export function apply(ctx, config = {}) {
       }
       const settings = settingsNow();
       let modelEnv = null;
+      if (ws) bridge.useWorkspace(ws);
+      if (tool.name === "ui_status" && !ws && !bridge.hasChild()) {
+        return shell({
+          ok: true,
+          runId: null,
+          startedAt: Date.now(),
+          summary: "runner 未启动（无法确定工作区）",
+          data: {
+            browser: "stopped",
+            pageUrl: null,
+            runId: null,
+            runDir: null,
+            workspace: null,
+            note: "无法确定会话工作区，未启动 runner；请在有工作区的会话里调用。",
+          },
+        });
+      }
       if (!control) {
-        if (ws) bridge.useWorkspace(ws);
         try {
           modelEnv = await modelEnvNow();
         } catch (err) {
