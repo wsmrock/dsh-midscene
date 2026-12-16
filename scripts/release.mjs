@@ -57,9 +57,10 @@ const sections = Object.entries(groups)
 const changelog = readFileSync(changelogPath, 'utf8');
 const date = new Date().toISOString().slice(0, 10);
 const entry = `## [${version}] - ${date}\n\n${sections}\n\n`;
+// 兼容 CRLF（Windows 检出）：按行锚定插入，避免 '\n' 字面量失配导致 CHANGELOG 不更新
 const updated = changelog.includes('## [Unreleased]')
-  ? changelog.replace('## [Unreleased]\n', `## [Unreleased]\n\n${entry}`)
-  : changelog.replace(/(#[^\n]*\n\n[^\n]*\n\n)/, `$1${entry}`);
+  ? changelog.replace(/^(## \[Unreleased\])(\r?\n)/m, `$1$2\n${entry}`)
+  : changelog.replace(/(^#[^\n]*\r?\n\r?\n[^\n]*\r?\n\r?\n)/m, `$1${entry}`);
 
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
 pkg.version = version;

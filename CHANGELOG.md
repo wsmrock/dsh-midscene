@@ -17,6 +17,17 @@
 - README 补「升级（自用场景，无 npm）」段；`CONTRIBUTING.md` §2 明确不发布 npm、同日同主题合并成一版。
 - 仓库公开后确认零 fork，历史按发布模型重写：每个版本一个 Conventional Commits 提交、tag 名不变、Release 说明统一模板。
 
+## [0.4.0] - 2026-12-16
+
+### 新增
+
+- 新增 `ui_upload` 工具：向页面上传文件（`prompt` + `files[]` 绝对路径）。先挂 `filechooser` 监听再点击上传入口，避免错过选择框；无文件框时回退首个 `input[type=file]` 的 `setInputFiles`；本地校验文件存在，缺失直接 `E_INVALID_INPUT`。工具面 19 → 20（18 UI + 2 执行）。
+
+### 工程
+
+- `scripts/release.mjs` 生成 `## [X.Y.Z]` 段落时兼容 CRLF 检出（此前 Windows 上插入失配，导致 `compat-check` 报 `FAIL version in CHANGELOG`）。
+- `docs/compatibility.md`、`scripts/compat-check.mjs`、`.github/release_template.md`、发行策略（同日同主题合并、不发 npm）并入本版说明。
+
 ## [0.3.3] - 2026-12-16
 
 ### 修复
