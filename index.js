@@ -241,8 +241,8 @@ class RunnerBridge {
     this.stderrTail = [];
   }
 
-  ensureChild() {
-    if (this.child) return this.child;
+  /** 子进程（runner 与 pipelines）应继承的环境：内联模型直接注入，文件模式传指针。 */
+  childEnv() {
     const env = {
       ...process.env,
       DSH_MIDSCENE_WORKSPACE: this.workspace,
@@ -254,6 +254,12 @@ class RunnerBridge {
     } else {
       env.MIDSCENE_MODEL_ENV = this.modelEnv?.envFile || this.envFile;
     }
+    return env;
+  }
+
+  ensureChild() {
+    if (this.child) return this.child;
+    const env = this.childEnv();
     const child = spawn(process.execPath, [this.runnerPath], {
       cwd: this.workspace,
       env,
@@ -1084,6 +1090,134 @@ function buildUiTools(bridge, config) {
     },
   };
   tools.push(reportTool);
+
+  const pipelineTool = {
+    name: 'ui_pipeline',
+    isConcurrencySafe: () => false,
+    description:
+      '运行内置流水线脚本：triage（按问题描述分类诊断并给探查计划）、eval（跑 golden 场景评估）、evidence（按选择器截取证图并出探针 JSON）。复用当前会话的模型配置（内联或 env 文件），产物默认落 _analysis/midscene/pipelines/。',
+    parameters: compileParameters({
+      pipeline: { type: 'string', required: true, description: 'triage | eval | evidence' },
+      url: { type: 'string', description: 'triage / evidence 的目标地址' },
+      problem: { type: 'string', description: 'triage 的问题描述' },
+      out: { type: 'string', description: '输出路径（文件或目录）；缺省自动落 _analysis/midscene/pipelines/' },
+      scenario: { type: 'string', description: 'eval 的场景 JSON 路径（缺省用内置 golden）' },
+      selector: { type: 'string', description: 'evidence 的元素选择器' },
+      anchor: { type: 'string', description: 'evidence 的文本锚点' },
+      note: { type: 'string', description: 'evidence 的图内结论' },
+      fileBase: { type: 'string', description: 'evidence 的产物文件基名' },
+      width: { type: 'number', description: 'evidence 视口宽（默认 1600）' },
+      height: { type: 'number', description: 'evidence 视口高（默认 950）' },
+      storageState: { type: 'string', description: 'evidence 的登录态 JSON 路径' },
+      settleMs: { type: 'number', description: 'evidence 等待渲染毫秒（默认 1500）' },
+      headed: { type: 'boolean', description: 'evidence 用有头浏览器' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const d = asRecord(value).data;
+        return [
+          `ui_pipeline: ${asRecord(value).ok ? 'ok' : 'failed'} (${d?.pipeline ?? '-'})`,
+          `output: ${d?.output ?? '-'}`,
+          ...(d?.stdoutTail ? [`stdout: ${String(d.stdoutTail).slice(-800)}`] : []),
+        ];
+      }),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      const args = asRecord(rawArgs);
+      const pipeline = String(args.pipeline || '').trim();
+      if (!['triage', 'eval', 'evidence'].includes(pipeline)) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：pipeline 必填', error: { class: 'E_INVALID_INPUT', message: 'pipeline 取值 triage | eval | evidence' } });
+      }
+      if (pipeline !== 'eval' && !String(args.url || '').trim()) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：url 必填', error: { class: 'E_INVALID_INPUT', message: `${pipeline} 需要 url` } });
+      }
+      if (pipeline === 'evidence' && !String(args.selector || '').trim()) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：evidence 需要 selector', error: { class: 'E_INVALID_INPUT', message: 'evidence 需要 selector（要截取/探针的元素，如 h1、.el-card）；anchor 只用于滚动定位' } });
+      }
+      const urlReason = pipeline === 'eval' ? null : blockedUrlReason(String(args.url || '').trim(), patternList(blockedUrlPatterns));
+      if (urlReason) {
+        return shell({ ok: false, data: null, startedAt, summary: '地址被只读红线拦截', error: { class: 'E_BLOCKED_URL', message: urlReason } });
+      }
+      if (pipeline === 'triage' && !String(args.problem || '').trim()) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：problem 必填', error: { class: 'E_INVALID_INPUT', message: 'triage 需要 problem' } });
+      }
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const defaultOut = pipeline === 'evidence'
+        ? join(bridge.workspace, '_analysis', 'midscene', 'pipelines', `evidence-${stamp}`)
+        : join(bridge.workspace, '_analysis', 'midscene', 'pipelines', `${pipeline}-${stamp}.json`);
+      const out = String(args.out || defaultOut).trim();
+      const rootDir = bridge.workspace;
+      if (!withinRoot(rootDir, out)) {
+        return shell({ ok: false, data: null, startedAt, summary: 'out 不在工作区内', error: { class: 'E_INVALID_INPUT', message: `out 只能位于工作区内：${out}` } });
+      }
+      const argv = [join(PLUGIN_ROOT, 'pipelines', `${pipeline}.mjs`)];
+      const push = (flag, value) => { if (value !== undefined && value !== null && String(value).trim() !== '') argv.push(flag, String(value)); };
+      if (pipeline === 'eval') {
+        push('--scenario', args.scenario);
+        push('--out', out);
+        if (args.headed === true) argv.push('--headed', 'true');
+      } else if (pipeline === 'triage') {
+        push('--url', args.url);
+        push('--problem', args.problem);
+        push('--out', out);
+      } else {
+        push('--url', args.url);
+        push('--out', out);
+        push('--selector', args.selector);
+        push('--anchor', args.anchor);
+        push('--note', args.note);
+        push('--name', args.fileBase);
+        push('--width', args.width);
+        push('--height', args.height);
+        push('--storageState', args.storageState);
+        push('--settleMs', args.settleMs);
+        if (args.headed === true) argv.push('--headed', 'true');
+      }
+      const timeoutMs = pipeline === 'evidence' ? 150000 : 240000;
+      const result = await new Promise((resolvePromise) => {
+        let child;
+        try {
+          child = spawn(process.execPath, argv, {
+            cwd: bridge.workspace,
+            env: bridge.childEnv(),
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          resolvePromise({ code: null, stdout: '', stderr: String(err?.message || err) });
+          return;
+        }
+        let stdout = '';
+        let stderr = '';
+        const kill = () => {
+          try { spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' }).on('error', () => {}); } catch {}
+          try { child.kill(); } catch {}
+        };
+        const timer = setTimeout(kill, timeoutMs);
+        child.stdout.on('data', (c) => { stdout = (stdout + String(c)).slice(-8000); });
+        child.stderr.on('data', (c) => { stderr = (stderr + String(c)).slice(-4000); });
+        child.on('error', (err) => { clearTimeout(timer); resolvePromise({ code: null, stdout, stderr: String(err?.message || err) }); });
+        child.on('close', (code) => { clearTimeout(timer); resolvePromise({ code: code ?? null, stdout: stdout.trim(), stderr: stderr.trim() }); });
+      });
+      let parsed = null;
+      try {
+        if (existsSync(out) && statSync(out).isFile()) parsed = JSON.parse(readFileSync(out, 'utf8'));
+      } catch {
+        parsed = null;
+      }
+      const ok = result.code === 0;
+      return shell({
+        ok,
+        data: { pipeline, output: out, result: parsed, stdoutTail: result.stdout.slice(-3000), stderrTail: result.stderr.slice(-2000) },
+        startedAt,
+        summary: ok ? `${pipeline} 完成：${out}` : `${pipeline} 退出码 ${result.code}`,
+        error: ok ? null : { class: 'E_PIPELINE_FAILED', message: (result.stderr.trim().split('\n').pop() || result.stdout.trim().slice(-300) || `退出码 ${result.code}`).slice(0, 300) },
+      });
+    },
+  };
+  tools.push(pipelineTool);
 
   return tools;
 }

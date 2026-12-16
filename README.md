@@ -102,6 +102,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `ui_query` | 按字段抽取结构化数据 | `demand`、`domIncluded` |
 | `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId | — |
 | `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径 | — |
+| `ui_pipeline` | 跑内置流水线：triage 诊断 / eval golden 评估 / evidence 截图取证 | `pipeline`、`url`、`problem`、`out` 等 |
 | `ui_screenshot` | 截图到指定目录 | `outPath`、`fullPage` |
 | `ui_tabs` | 列出标签页；传下标则切换 | `index` |
 | `ui_switch_tab` | 切到指定标签页并作为后续操作页 | `index` |
@@ -150,7 +151,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 ```
 DSH 宿主进程
  └─ index.js（Host-only 插件，零依赖）
-     ├─ 15 个工具（13 UI + 2 执行）
+     ├─ 21 个工具（19 UI + 2 执行）
      └─ RunnerBridge（stdio JSON Lines，串行，单 runner）
           └─ runner/bridge.mjs（子进程，cwd=会话工作区，经 DSH_MIDSCENE_WORKSPACE 传入）
                ├─ @midscene/web 的 PlaywrightPageAgent

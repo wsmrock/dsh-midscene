@@ -20,7 +20,7 @@ Host 侧（`index.js`）：
 
 | # | 集成点 | 用法 | 失败表现 | 验证命令/动作 |
 | --- | --- | --- | --- | --- |
-| 1 | `ctx.tools.register` | 注册 20 个工具 | 工具不出现 | 会话里看工具列表 |
+| 1 | `ctx.tools.register` | 注册 21 个工具 | 工具不出现 | 会话里看工具列表 |
 | 2 | `ctx.tools.guard` | `ui_open.url` / `ui_login.loginUrl` 红线校验 | 拦截失效（安全） | `./_tmp/bridge-call.mjs open --url file:///x` 被拒 |
 | 3 | 工具 `guidance` | 系统提示注入用法 | 提示缺失 | 新会话看系统提示 |
 | 4 | `ctx.effect` | 退出回收 runner | 进程残留 | `/ps` 查 node 挂父进程 |
@@ -50,7 +50,7 @@ Client 侧（`client.js`）：
 # 0) 静态门（插件侧契约）
 npm run compat
 
-# 1) 工具面（20 个，含 ui_login/ui_record/ui_upload/exec_ps/exec_http）
+# 1) 工具面（21 个 = 19 UI + 2 命令，含 ui_login/ui_record/ui_upload/ui_pipeline/exec_ps/exec_http）
 #    在会话里调 ui_status，应显示 version 0.4.x、tools 20、model ready
 
 # 2) 浏览器链路

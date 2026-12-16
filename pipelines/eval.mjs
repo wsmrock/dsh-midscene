@@ -2,11 +2,12 @@
 // 用法：
 //   node plugins/dsh-midscene/pipelines/eval.mjs --scenario plugins/dsh-midscene/pipelines/golden/scenarios.json --out _analysis/midscene/golden-<日期>.json
 // 场景文件格式见 golden/scenarios.json 的 comment 字段。
+import { fileURLToPath } from 'node:url';
 import { readJson, writeJson, parseArgs, requireFromRunner, fail } from './common.mjs';
 
 const { chromium } = requireFromRunner('playwright');
 const args = parseArgs();
-const scenarioFile = args.scenario || new URL('./golden/scenarios.json', import.meta.url).pathname;
+const scenarioFile = args.scenario || fileURLToPath(new URL('./golden/scenarios.json', import.meta.url));
 const out = args.out || `_analysis/midscene/golden-${Date.now()}.json`;
 const headless = args.headed !== 'true';
 const scenarios = readJson(scenarioFile).scenarios || [];

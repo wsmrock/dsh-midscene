@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`ui_pipeline` 工具**：把 `pipelines/` 的三个脚本接进工具面——`triage`（按问题描述分类诊断 + 探查计划）、`eval`（跑 golden 场景）、`evidence`（按选择器截图 + 探针 JSON），产物默认落 `_analysis/midscene/pipelines/`，复用当前会话的模型配置（内联/ env 文件），`out` 与目标地址受工作区红线约束。工具面 19 UI + 2 命令 = 21。
+- `RunnerBridge.childEnv()`：runner 与 pipeline 子进程共用同一套环境构造，避免两处漂移。
+
+### Fixed
+
+- `pipelines/eval.mjs` 在 Windows 上把 `new URL(...).pathname` 当路径用，`readFileSync` 报 `D:\D:\...\%E5%...`（ENOENT）；改用 `fileURLToPath`。
+- `ui_pipeline` 对 `triage/evidence` 的 `url` 复用只读红线校验；`evidence` 明确要求 `selector`（`anchor` 只负责滚动定位）。
+
 ## [0.4.4] - 2026-12-16
 
 ### 修复
