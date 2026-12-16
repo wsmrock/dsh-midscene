@@ -8,6 +8,7 @@
 | DSH 版本 | 状态 | 验证日期 | 验证方式 | 备注 |
 | --- | --- | --- | --- | --- |
 | 0.3.0-rc.2 | ✅ 已验证 | 2026-12-15/16 | 会话内实跑（20 工具、设置页、ui_login、ui_upload 端到端） | 本机当前版本 |
+| 0.3.0-rc.2（0.4.3 起） | ✅ 已验证 | 2026-12-16 | 会话内实跑：工作区解析走 `workingDirectory.ensure(agent)`（runDir 落在项目 `_tmp/`）、`ui_close` 后重绑、`secure:env` 生效 | 0.4.3 新增 |
 | < 0.3.0-rc.2 | ⚠️ 未验证 | — | — | `engines.dsh` 下限之外，不承诺 |
 | > 0.3.0-rc.2 | ⚠️ 未验证 | — | — | 升级后按 §4 清单冒烟 |
 
@@ -61,6 +62,11 @@ npm run compat
 
 # 3b) 跨工作区解锁（0.4.2 起）
 #     在 A 工作区起 runner → 切 B 工作区：ui_status 返回 mismatch 不抛错，ui_close 能成功关闭
+
+# 3c) 工作区解析与凭据权限（0.4.3 起）
+#     ui_status 的 runDir 必须位于当前会话工作区（不是 ~/.dsh/profiles/…）
+#     无会话工作区时应返回 E_WORKSPACE_UNKNOWN，而不是静默落到 profile 目录
+#     npm run secure:env && icacls <env 文件>  # 只应有当前用户一条显式 ACE
 
 # 4) 设置页
 #    设置 → Midscene UI → provider 下拉应有项、模型可选、保存无报错

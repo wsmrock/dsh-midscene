@@ -1368,17 +1368,30 @@ export function apply(ctx, config = {}) {
   if (disabled) {
     ctx.logger?.warn?.('[dsh-midscene] DSH_MIDSCENE_DISABLE=1，本次不注册任何 ui_* 工具（exec_ps/exec_http 保留）。');
   }
-  const workspaceOf = (exec) => {
+  // 会话工作区解析顺序对齐官方 fs/subprocess 工具：
+  // 1) workingDirectory.ensure(agent)（Host 会把未设置 cwd 的会话落到其工作区）；
+  // 2) session.cwd / header.cwd（Host 投影的字段）；
+  // 3) null —— 调用方必须拒绝，避免证据静默落进宿主 profile 目录。
+  const workspaceOf = async (exec) => {
     const session = exec?.agent?.session;
     const fromSession = sessionWorkspace(session);
     if (fromSession) return fromSession;
-    try {
-      const wd = ctx.get?.('workingDirectory');
-      if (session && typeof wd?.get === 'function') {
-        return wd.get(session) || null;
+    const wd = ctx.get?.('workingDirectory');
+    if (wd && typeof wd.ensure === 'function') {
+      try {
+        const ensured = await wd.ensure(exec?.agent);
+        if (typeof ensured === 'string' && isAbsolute(ensured)) return ensured;
+      } catch {
+        // fall through to the projected session fields
       }
-    } catch {
-      // 会话上下文不可用时退回配置/推导值
+    }
+    if (session && typeof wd?.get === 'function') {
+      try {
+        const got = await wd.get(session);
+        if (typeof got === 'string' && isAbsolute(got)) return got;
+      } catch {
+        // session projections may be unavailable
+      }
     }
     return null;
   };
@@ -1395,7 +1408,16 @@ export function apply(ctx, config = {}) {
         });
       }
       const control = CONTROL_TOOLS.has(tool.name);
-      const ws = workspaceOf(exec);
+      const ws = await workspaceOf(exec);
+      if (!control && !ws) {
+        throw Object.assign(
+          new Error(
+            '无法确定当前会话的工作区（session.cwd / header.cwd / workingDirectory.ensure 均不可用）；' +
+              '为避免证据落进宿主 profile 目录，已拒绝执行。请切换到带工作区的会话后重试。',
+          ),
+          { __class: 'E_WORKSPACE_UNKNOWN' },
+        );
+      }
       const settings = settingsNow();
       let modelEnv = null;
       if (!control) {
@@ -1449,11 +1471,10 @@ export function apply(ctx, config = {}) {
         };
       }
       if (tool.name === 'ui_close' && ws) {
-        try {
-          bridge.useWorkspace(ws);
-        } catch {
-          // close 后仍失败只可能是竞态，忽略
-        }
+        // close 结束会话后 runner 不再持有页面状态，先停进程再重绑工作区，
+        // 否则下一次调用会因“runner 与当前会话工作区不一致”被拒。
+        bridge.stop();
+        bridge.useWorkspace(ws);
       }
       if (control) return result;
       // P1：动作执行后再复核一次地址，防止 act/tap/input 绕过开屏红线

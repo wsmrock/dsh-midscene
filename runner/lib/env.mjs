@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, chmodSync } from "node:fs";
 
 /**
  * 解析 `.env` 风格文件（KEY=VALUE，# 注释，允许空行与可选引号）。
@@ -30,6 +30,14 @@ export function loadModelEnv(envPath) {
   const keys = Object.keys(vars);
   for (const k of keys) {
     if (!process.env[k]) process.env[k] = vars[k];
+  }
+  // 尽力收紧凭据文件权限（POSIX 600）；Windows 的 ACL 请用 npm run secure:env。
+  if (process.platform !== 'win32') {
+    try {
+      chmodSync(envPath, 0o600);
+    } catch {
+      // 只读挂载或非属主时忽略，由 secure:env 人工兜底
+    }
   }
   return keys;
 }

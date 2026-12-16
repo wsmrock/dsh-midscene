@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-16
+
+### Fixed
+
+- **会话工作区解析补上 `workingDirectory.ensure(agent)`**（官方 fs/subprocess 工具同款路径）：此前只读 `session.header.cwd` + `workingDirectory.get`，在未注册 projection 的会话里解析不到，runner 会静默落宿主 `process.cwd()`（profile 目录），证据与记录悄悄写到 `~/.dsh/profiles/…/_tmp/`。现在优先 `ensure(agent)`，其次会话投影字段。
+- 解析不到工作区时不再兜底：非控制类工具返回 `E_WORKSPACE_UNKNOWN` 并说明原因，避免"不报错但落错目录"。
+- `ui_close` 结束会话后先停 runner 再重绑工作区（此前进程仍在，下一次调用被 `E_WORKSPACE_MISMATCH` 拦住，必须先杀进程）。
+
+### Added
+
+- `npm run secure:env`：收紧模型凭据文件权限（Windows 用 `icacls` 关闭继承、只保留当前用户；POSIX `chmod 600`）。`loadModelEnv` 在非 Windows 上也会尽力自动收紧。
+- `tests/tools.test.mjs`：断言工具面 18 UI + 2 命令 = 20，防止工具名/数量漂移。
+
+### Docs
+
+- README 补「工作区要求」与 `secure:env` 用法；`docs/compatibility.md` 增加 0.4.3 行与两项冒烟检查。
+
 ## [0.4.2] - 2026-12-16
 
 ### Fixed

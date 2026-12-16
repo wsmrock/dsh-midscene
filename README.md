@@ -86,6 +86,8 @@ npm run test:integration  # 真开浏览器跑两步：本地静态页（离线�
 
 模型必须支持视觉：复用 DSH 时，声明了非视觉 input 的模型、anthropic/google 协议的 provider 会被直接拒绝（`E_MODEL_NOT_VISION` / `E_MODEL_PROTOCOL`；未声明 input 时放行，交给运行时按真实能力报错）。复用解析失败会自动回退 env 文件，结果里带 `note` 说明；设 `DSH_MIDSCENE_DEBUG=1` 时解析决策写 `_tmp/midscene-model-resolve.log`。`ui_status` 的 `model.ready` 为 true 即可用。
 
+env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secure:env`（用 `icacls` 关闭继承、只保留当前用户），POSIX 上插件加载时会自动 `chmod 600`。
+
 ## 工具面
 
 | 工具 | 作用 | 关键参数 |
@@ -210,6 +212,7 @@ node --test "tests/*.test.mjs"
 - `ui_query` 由模型抽取，页面无内容或 `demand` 含糊时可能返回空数组；此时 `data.warning` 会提示，不要当成"页面确实没有数据"。
 - `ui_tap` / `ui_input` / `ui_boolean` 是即时操作，不做多步规划；连续多步仍用 `ui_act`。
 - `ui_open` 传 `headless:false` 即“有头运行”（与 `ui_record` 组合可录有头操作）；浏览器已打开时改这些启动参数会报 `E_INVALID_STATE`，需先 `ui_close`。
+- 工具依赖会话工作区：Host 按 `workingDirectory.ensure(agent)` → 会话投影字段解析，解析不到时非控制类工具返回 `E_WORKSPACE_UNKNOWN`（不会退到宿主 profile 目录）；`ui_close` / `ui_status` 不受此限。
 
 ## 许可证
 
