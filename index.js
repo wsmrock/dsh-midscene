@@ -1046,6 +1046,9 @@ function buildUiTools(bridge, config) {
           `page: ${d?.pageUrl ?? '-'}`,
           `runId: ${asRecord(value).runId ?? d?.runId ?? '-'}`,
           `runDir: ${d?.runDir ?? '-'}`,
+          ...(d?.stats ? [`stats: ${d.stats.calls} calls, ok ${Math.round((d.stats.okRate ?? 0) * 100)}%, p95 ${d.stats.p95ms}ms, fail ${d.stats.fail}`] : []),
+          ...(Array.isArray(d?.recent) ? d.recent.map((r) => `recent: #${r.seq ?? '-'} ${r.tool} ${r.ok ? 'ok' : 'fail'}${r.latencyMs != null ? ` ${r.latencyMs}ms` : ''}${r.errorClass ? ` ${r.errorClass}` : ''}`) : []),
+          ...(d?.lastVideo ? [`video: ${d.lastVideo}`] : []),
         ];
       }),
     },
@@ -1076,6 +1079,10 @@ function buildUiTools(bridge, config) {
           `runDir: ${d?.runDir ?? '-'}`,
           `actions: ${d?.actionsFile ?? '-'}`,
           `screenshots: ${Array.isArray(d?.screenshots) ? d.screenshots.length : 0}`,
+          ...(d?.video ? [`video: ${d.video}`] : []),
+          ...(Array.isArray(d?.failures) && d.failures.length
+            ? d.failures.map((f) => `failure: #${f.seq ?? '-'} ${f.tool} ${f.errorClass ?? ''} ${f.message ?? ''}`.trim())
+            : ['failures: 0']),
         ];
       }),
     },

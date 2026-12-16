@@ -11,67 +11,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_RUNS_ROOT = resolve(HERE, '..', '..', '..', '_tmp', 'midscene_run');
 
-/** 解析 actions.jsonl 文本，跳过坏行。 */
-export function parseActions(text) {
-  const rows = [];
-  for (const line of String(text).split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      rows.push(JSON.parse(line));
-    } catch {
-      // 半截写入的行直接跳过
-    }
-  }
-  return rows;
-}
-
-export function percentile(values, p) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
-  return sorted[idx];
-}
-
-function emptyTool(tool) {
-  return { tool, calls: 0, ok: 0, fail: 0, latencies: [] };
-}
-
-/** 汇总一组 actions 记录（保留原始延迟数组，便于跨轮合并）。 */
-export function summarize(rows) {
-  const byToolMap = new Map();
-  const errorClasses = {};
-  const allLatencies = [];
-  let ok = 0;
-  for (const row of rows) {
-    const tool = row.tool ?? 'unknown';
-    const entry = byToolMap.get(tool) ?? emptyTool(tool);
-    entry.calls += 1;
-    if (row.ok) {
-      entry.ok += 1;
-      ok += 1;
-    } else {
-      entry.fail += 1;
-      const cls = row.error?.class;
-      if (cls) errorClasses[cls] = (errorClasses[cls] ?? 0) + 1;
-    }
-    const ms = Number.isFinite(row.latencyMs) ? row.latencyMs : row.durationMs;
-    if (Number.isFinite(ms)) {
-      entry.latencies.push(ms);
-      allLatencies.push(ms);
-    }
-    byToolMap.set(tool, entry);
-  }
-  return {
-    calls: rows.length,
-    ok,
-    fail: rows.length - ok,
-    okRate: rows.length === 0 ? 0 : Math.round((ok / rows.length) * 1000) / 1000,
-    p50ms: percentile(allLatencies, 50),
-    p95ms: percentile(allLatencies, 95),
-    errorClasses,
-    tools: [...byToolMap.values()].sort((a, b) => b.calls - a.calls),
-  };
-}
+// 解析与聚合逻辑统一放在 lib/actions.mjs（runner 的 status/report 也用同一实现）。
+import { emptyTool, parseActions, percentile, summarize } from '../lib/actions.mjs';
+export { parseActions, percentile, summarize };
 
 /** 收集一个 runDir（或其下每个子目录）的 actions.jsonl。 */
 export function collectRuns(root) {

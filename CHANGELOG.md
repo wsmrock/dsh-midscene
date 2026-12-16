@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ui_status` 增加 `stats`（calls/okRate/p95/fail）、`recent`（最近 5 条动作摘要）与 `lastVideo`；解析与聚合逻辑抽到 `lib/actions.mjs`，`scripts/stats.mjs` 复用同一实现。
+- `ui_report` 增加 `failures`（actions.jsonl 里 ok=false 的明细，最多 20 条）与 `video`（`ui_record stop` 产出的录屏路径）。
+- `ui_record stop` 把视频路径写入 actions.jsonl 与状态，close 之后 `ui_report` 仍能找回。
+
+### Changed
+
+- `scripts/stats.mjs` 改为从 `lib/actions.mjs` 导入 `parseActions`/`percentile`/`summarize`（行为不变，`emptyTool` 一并导出给跨轮合并用）。
+
 ## [0.5.0] - 2026-12-16
 
 ### 新增

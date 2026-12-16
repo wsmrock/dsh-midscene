@@ -51,7 +51,7 @@ Client 侧（`client.js`）：
 npm run compat
 
 # 1) 工具面（21 个 = 19 UI + 2 命令，含 ui_login/ui_record/ui_upload/ui_pipeline/exec_ps/exec_http）
-#    在会话里调 ui_status，应显示 version 0.4.x、tools 20、model ready
+#    在会话里调 ui_status，应显示 version 0.5.x、tools 21、model ready，且带 stats/recent 摘要
 
 # 2) 浏览器链路
 ./_tmp/bridge-call.mjs open --url https://example.com --viewport 1600x900
@@ -73,6 +73,11 @@ npm run compat
 
 # 5) DSH 模型复用
 #    provider 选 DSH 已配置项 → ui_status 显示 model source inline
+
+# 6) 取证闭环（0.5.1 起）
+#    ui_record start → ui_open → ui_record stop 应返回 .webm 路径
+#    ui_status 的 lastVideo 与 ui_report 的 video 指向同一文件
+#    制造一次失败（如关浏览器后 ui_assert）→ ui_report 的 failures 应出现该条
 ```
 
 全部通过 → 把 §1 表中对应行改 ✅；任一失败 → 在本文件 §5 记「不兼容点」，并把 DSH 上限临时写进 `engines.dsh`（如 `>=0.3.0-rc.2 <0.4.0`）。

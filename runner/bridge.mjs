@@ -10,12 +10,14 @@
 import { chromium } from "playwright";
 import { PlaywrightPageAgent } from "@midscene/web/playwright";
 import { appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
+import { failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let WORKSPACE = process.env.DSH_MIDSCENE_WORKSPACE
@@ -59,6 +61,7 @@ function ensureRun(runId) {
   state.actionsFile = join(state.runDir, "actions.jsonl");
   state.seq = 0;
   state.shotSeq = 0;
+  state.videoFile = null;
   return runId;
 }
 
@@ -69,6 +72,16 @@ function logAction(entry) {
       JSON.stringify({ ts: new Date().toISOString(), runId: state.runId, ...entry, seq: ++state.seq }) + "\n",
     );
   } catch {}
+}
+
+/** 读取当前 run 的 actions.jsonl（不存在时返回空数组）。 */
+function currentActions() {
+  try {
+    if (!state.actionsFile || !existsSync(state.actionsFile)) return [];
+    return parseActions(readFileSync(state.actionsFile, "utf8"));
+  } catch {
+    return [];
+  }
 }
 
 function modelReady() {
@@ -126,10 +139,12 @@ async function ensureBrowser(args = {}) {
       state.context = state.browser.contexts()[0] || (await state.browser.newContext());
     } else {
       const { viewport: launchViewport, ...browserLaunchOptions } = launchOptions;
+      delete browserLaunchOptions.recordVideo;
       state.browser = await chromium.launch(browserLaunchOptions);
       const contextOptions = {
         ...(args.storageStatePath ? { storageState: args.storageStatePath } : {}),
         ...(launchViewport ? { viewport: launchViewport } : {}),
+        ...(state.recordDir ? { recordVideo: { dir: state.recordDir } } : {}),
       };
       state.context = await state.browser.newContext(contextOptions);
     }
@@ -234,6 +249,8 @@ async function handle(cmd, args = {}) {
   switch (cmd) {
     case "status": {
       loadModelEnv(ENV_PATH);
+      const rows = currentActions();
+      const stats = summarize(rows);
       return {
         runId: state.runId,
         model: {
@@ -245,6 +262,9 @@ async function handle(cmd, args = {}) {
         browser: state.browser || state.context ? "running" : "stopped",
         pageUrl: state.page ? state.page.url() : null,
         runDir: state.runDir,
+        stats: { calls: stats.calls, okRate: stats.okRate, p95ms: stats.p95ms, fail: stats.fail },
+        recent: recentActions(rows, 5),
+        lastVideo: state.videoFile ?? null,
       };
     }
     case "report": {
@@ -256,7 +276,16 @@ async function handle(cmd, args = {}) {
           .sort()
           .map((f) => join(dir, "screenshots", f));
       } catch {}
-      return { runId: state.runId, runDir: dir, reportPath: reportPath(), screenshots: shots.slice(-40), actionsFile: state.actionsFile };
+      const rows = currentActions();
+      return {
+        runId: state.runId,
+        runDir: dir,
+        reportPath: reportPath(),
+        screenshots: shots.slice(-40),
+        actionsFile: state.actionsFile,
+        video: state.videoFile ?? null,
+        failures: failureRows(rows).slice(-20),
+      };
     }
 
     case "open": {
@@ -632,6 +661,8 @@ async function handle(cmd, args = {}) {
             if (v) video = await v.path();
           }
         } catch {}
+        state.videoFile = video;
+        logAction({ tool: "record", ok: true, video });
         await rebuildAgent();
         try { if (state.context) await state.context.close(); } catch {}
         try { if (state.browser) await state.browser.close(); } catch {}
@@ -707,6 +738,9 @@ async function handleLine(s) {
     if (/planning cycle limit/i.test(msg)) {
       cls = "E_ACT_STUCK";
       msg += " | 提示：目标可能是灰置/不可交互元素，或提示词无法落到可操作元素；建议改用 ui_query/ui_screenshot 取证，或直接 ui_open 深链接。";
+    }
+    if (req.cmd && req.cmd !== "status" && req.cmd !== "report") {
+      logAction({ tool: req.cmd, ok: false, error: { class: cls, message: msg } });
     }
     process.stdout.write(
       JSON.stringify({
