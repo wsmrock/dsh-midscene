@@ -4,18 +4,7 @@
 
 ## [Unreleased]
 
-### 特性
-
-- 新增 `ui_upload`：向页面上传文件（`prompt` + `files[]` 绝对路径）。先挂 `filechooser` 监听再点击上传入口，避免错过选择框；无文件框时回退到首个 `input[type=file]` 的 `setInputFiles`；本地校验文件存在，缺失直接 `E_INVALID_INPUT`。工具面增至 20 个（18 UI + 2 执行）。
-
-### 工程
-
-- 发布流程改为方案 A：`main` 分支保护 + PR 模板 + `scripts/release.mjs` 手动发布 + tag 触发的 `release.yml` 自动建 Release。
-- 版本策略改为按语义化意图升位（feat→minor、fix→patch、破坏性→major），废除「patch 满 10 升 minor」的固定节奏，详见 `CONTRIBUTING.md`。
-- 新增 `docs/compatibility.md`（DSH 兼容矩阵：9 个集成点 + 升级后 5 分钟冒烟清单）与 `scripts/compat-check.mjs`（`npm run compat`，CI 与 release 都跑）。
-- 新增 `.github/release_template.md`（Release/CHANGELOG 写作规范：摘要/Features/Fixes/Changes/工程）。
-- README 补「升级（自用场景，无 npm）」段；`CONTRIBUTING.md` §2 明确不发布 npm、同日同主题合并成一版。
-- 仓库公开后确认零 fork，历史按发布模型重写：每个版本一个 Conventional Commits 提交、tag 名不变、Release 说明统一模板。
+暂无。
 
 ## [0.4.0] - 2026-12-16
 
