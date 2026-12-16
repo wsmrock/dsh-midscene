@@ -19,18 +19,18 @@ const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const index = readFileSync(join(ROOT, 'index.js'), 'utf8');
 const patch = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8');
 
-// 1) 工具面：17 个 UI + 2 个执行
+// 1) 工具面：18 个 UI + 2 个执行
 const UI_TOOLS = [
   'ui_open', 'ui_act', 'ui_assert', 'ui_query', 'ui_screenshot', 'ui_tabs', 'ui_close',
   'ui_record', 'ui_login', 'ui_login_code', 'ui_login_state', 'ui_status', 'ui_report',
-  'ui_tap', 'ui_input', 'ui_boolean', 'ui_switch_tab',
+  'ui_tap', 'ui_input', 'ui_upload', 'ui_boolean', 'ui_switch_tab',
 ];
 const EXEC_TOOLS = ['exec_ps', 'exec_http'];
 const registered = new Set([...index.matchAll(/name:\s*'(ui_[a-z_]+|exec_[a-z_]+)'/g)].map((m) => m[1]));
 for (const tool of [...UI_TOOLS, ...EXEC_TOOLS]) {
   pass(`tool registered: ${tool}`, registered.has(tool));
 }
-pass('tool surface = 19', registered.size === 19, `actual ${registered.size}`);
+pass('tool surface = 20', registered.size === 20, `actual ${registered.size}`);
 
 // 2) 导出契约
 const exportsMap = pkg.exports ?? {};

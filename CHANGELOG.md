@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 特性
+
+- 新增 `ui_upload`：向页面上传文件（`prompt` + `files[]` 绝对路径）。先挂 `filechooser` 监听再点击上传入口，避免错过选择框；无文件框时回退到首个 `input[type=file]` 的 `setInputFiles`；本地校验文件存在，缺失直接 `E_INVALID_INPUT`。工具面增至 20 个（18 UI + 2 执行）。
+
 ### 工程
 
 - 发布流程改为方案 A：`main` 分支保护 + PR 模板 + `scripts/release.mjs` 手动发布 + tag 触发的 `release.yml` 自动建 Release。

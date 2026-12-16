@@ -12,7 +12,7 @@ const stubBridge = {
 
 const config = { blockedUrlPatterns: [] };
 
-test('UI 工具面固定为 17 个且带 DSH 工具形状', async () => {
+test('UI 工具面固定为 18 个且带 DSH 工具形状', async () => {
   const tools = buildUiTools(stubBridge, config);
   assert.deepEqual(
     tools.map((t) => t.name),
@@ -21,6 +21,7 @@ test('UI 工具面固定为 17 个且带 DSH 工具形状', async () => {
       'ui_act',
       'ui_tap',
       'ui_input',
+      'ui_upload',
       'ui_boolean',
       'ui_assert',
       'ui_query',
@@ -93,4 +94,18 @@ test('exec_http 拒绝非白名单域名（不发起网络请求）', async () =
   const res = await http.execute({ url: 'https://example.com/' });
   assert.equal(res.ok, false);
   assert.equal(res.error.class, 'E_NOT_ALLOWED');
+});
+
+test('ui_upload 校验文件存在并透传绝对路径', async () => {
+  const calls = [];
+  const bridge = { async call(cmd, args) { calls.push({ cmd, args }); return { url: 'http://x/', summary: 'ok', screenshot: null }; } };
+  const tool = buildUiTools(bridge, config).find((t) => t.name === 'ui_upload');
+  const missing = await tool.execute({ prompt: '上传', files: ['_tmp/definitely-missing-file-xyz.txt'] });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error.class, 'E_INVALID_INPUT');
+  const ok = await tool.execute({ prompt: '上传', files: ['package.json'] });
+  assert.equal(ok.ok, true);
+  assert.equal(calls.at(-1).cmd, 'upload');
+  assert.ok(calls.at(-1).args.files[0].endsWith('package.json'));
+  assert.equal((await tool.execute({ prompt: '上传', files: [] })).ok, false);
 });

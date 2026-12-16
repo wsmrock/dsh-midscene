@@ -305,6 +305,38 @@ async function handle(cmd, args = {}) {
       logAction({ tool: "input", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
       return { summary: `已输入：${args.value.slice(0, 60)}`, url: state.page.url(), screenshot: png, reportPath: reportPath() };
     }
+    case "upload": {
+      if (!args.prompt || !Array.isArray(args.files) || args.files.length === 0) {
+        const e = new Error("upload 需要 prompt 与 files（至少一个文件路径）");
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const agent = await ensureAgent();
+      const page = state.page;
+      const t0 = Date.now();
+      // 先挂 filechooser 监听再点击，避免选择框在点击后才出现时错过
+      const chooserPromise = page.waitForEvent("filechooser", { timeout: args.timeout || 15000 });
+      await agent.tap(args.prompt, { deepLocate: args.deepLocate !== false });
+      let via = "filechooser";
+      let chooser = null;
+      try {
+        chooser = await chooserPromise;
+      } catch {
+        // 没有弹出文件框（拖拽上传/隐藏 input）：回退到首个 input[type=file]
+        via = "input[type=file]";
+        const input = page.locator('input[type="file"]').first();
+        if ((await input.count()) === 0) {
+          const e = new Error("未找到文件选择框，也没有 input[type=file]");
+          e.__class = "E_UPLOAD_FAILED";
+          throw e;
+        }
+        await input.setInputFiles(args.files);
+      }
+      if (chooser) await chooser.setFiles(args.files);
+      const png = await shot("upload");
+      logAction({ tool: "upload", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      return { summary: `已上传 ${args.files.length} 个文件（${via}）：${args.files.join(", ").slice(0, 200)}`, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+    }
     case "boolean": {
       if (!args.prompt) {
         const e = new Error("boolean 需要 prompt");

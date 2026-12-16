@@ -47,7 +47,7 @@ node scripts/setup.mjs            # 只想检查不安装：node scripts/setup.m
 plugin_manager install_bundle <本目录绝对路径>
 ```
 
-插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 19 个工具（17 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
+插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 20 个工具（18 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
 
 > `workspace` 解析顺序：会话 header 的 `cwd` → `ctx.workingDirectory.get(session)` → 配置里的 `workspace` → 宿主 cwd；证据默认落 `<workspace>/_tmp/midscene_run/<runId>/`。
 
@@ -92,6 +92,7 @@ npm run test:integration  # 真开浏览器跑两步：本地静态页（离线�
 | `ui_act` | 自然语言动作 | `prompt`、`deepThink`、`back`、`timeoutMs`（5–100s） |
 | `ui_tap` | 即时点击（不规划，比 act 快） | `prompt`、`deepLocate` |
 | `ui_input` | 即时输入文本 | `prompt`（目标输入框）、`value` |
+| `ui_upload` | 上传文件（先等文件框再点，无框回退 `input[type=file]`） | `prompt`（上传入口）、`files`（绝对路径数组）、`timeoutMs` |
 | `ui_boolean` | 判定是/否，返回 true/false | `prompt` |
 | `ui_assert` | 断言页面满足描述，失败附截图 | `assertion`、`retries` |
 | `ui_query` | 按字段抽取结构化数据 | `demand`、`domIncluded` |
@@ -205,7 +206,6 @@ node --test "tests/*.test.mjs"
 - `ui_act` 尚无取消协议：调用超时后桥内可能仍执行完该步（结果不回传），以截图/报告为准。
 - `exec_ps` 白名单只放行项目脚本与只读命令（`node scripts/*`、`git` 只读子命令、`rg`、`where`、`pytest`），`Get-Process`/`powershell -Command` 一类会被 `E_BLOCKED_COMMAND` 拒绝——需要进程快照时用宿主自带的 `pwsh` 工具。
 - `ui_query` 由模型抽取，页面无内容或 `demand` 含糊时可能返回空数组；此时 `data.warning` 会提示，不要当成"页面确实没有数据"。
-- 文件上传（`upload`）尚未实现：桥内无对应命令，需要上传时先 `ui_act` 模拟点击"选择文件"（系统文件框无法自动化），或在项目脚本里用 Playwright 直接 `setInputFiles`。
 - `ui_tap` / `ui_input` / `ui_boolean` 是即时操作，不做多步规划；连续多步仍用 `ui_act`。
 - `ui_open` 传 `headless:false` 即“有头运行”（与 `ui_record` 组合可录有头操作）；浏览器已打开时改这些启动参数会报 `E_INVALID_STATE`，需先 `ui_close`。
 

@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -581,6 +581,47 @@ function buildUiTools(bridge, config) {
         return shell({ ok: true, data, startedAt, summary: `已输入：${args.value.slice(0, 40)}`, screenshot: data.screenshot ?? null });
       } catch (err) {
         return shell({ ok: false, data: null, startedAt, summary: `input 失败：${String(err?.message || err).slice(0, 160)}`, screenshot: null, error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_upload',
+    isConcurrencySafe: () => false,
+    description: '向页面上传文件：prompt 描述上传入口，files 给出本机已存在的绝对路径列表（非图片/图片均可）。先等文件选择框再点，无文件框时回退到首个 input[type=file]。',
+    parameters: compileParameters({
+      prompt: { type: 'string', required: true, description: '上传入口描述，如“上传附件按钮”。' },
+      files: { type: 'array', required: true, description: '要上传的文件绝对路径，至少一个。' },
+      timeoutMs: { type: 'number', description: '等待文件框超时，默认 15000（上限 60000）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_upload: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `url: ${asRecord(value).data?.url ?? '-'}`,
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      const files = Array.isArray(args.files)
+        ? args.files.filter((f) => typeof f === 'string' && f.trim()).map((f) => resolve(f))
+        : [];
+      if (!args.prompt || files.length === 0) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：prompt 与 files 必填', error: { class: 'E_INVALID_INPUT', message: 'prompt 与 files（至少一个路径）必填（本地拒绝）' } });
+      }
+      const missing = files.filter((f) => {
+        try { return !statSync(f).isFile(); } catch { return true; }
+      });
+      if (missing.length > 0) {
+        return shell({ ok: false, data: null, startedAt, summary: '文件不存在', error: { class: 'E_INVALID_INPUT', message: `文件不存在或不是普通文件：${missing[0]}` } });
+      }
+      try {
+        const waitMs = Math.min(Math.max(Number(args.timeoutMs) || 15000, 3000), 60000);
+        const data = await bridge.call('upload', { ...args, files }, waitMs + 60000);
+        return shell({ ok: true, data, startedAt, summary: `已上传 ${files.length} 个文件`, screenshot: data.screenshot ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: `upload 失败：${String(err?.message || err).slice(0, 160)}`, screenshot: null, error: toErrorPayload(err) });
       }
     },
   });
