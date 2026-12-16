@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-16
+
+### 修复
+
+- fix: ignore stale runner exit events so close->open does not fail (#27)
+
+
 ### 修复
 
 - runner 退出事件的竞态：旧子进程晚到的 `exit` 会误杀新进程的 pending 请求（表现为紧接 `ui_close` 的 `ui_open` 偶发「midscene runner 意外退出」）。现在只有当前子进程的退出才清状态、拒请求。
