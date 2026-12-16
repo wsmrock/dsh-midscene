@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-16
+
+### 修复
+
+- fix: control tools honor session workspace; status never spawns runner in profile dir (#30)
+
+### 文档
+
+- docs: correct 0.5.4 changelog (no screenshot viewport; record-meta in 75 tests) (#29)
+
+
 ### 修复
 
 - `ui_status`/`ui_close` 不再用宿主 profile 目录启动 runner：控制类工具也先按会话工作区 `useWorkspace`；工作区未知且 runner 未启动时 status 直接返回「未启动 runner」（此前会先以 profile 目录起 runner，导致随后的 `ui_open` 报 `E_WORKSPACE_MISMATCH`）。
