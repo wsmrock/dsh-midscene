@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-16
+
+### 修复
+
+- fix: m2-screenshot 超时收缩 + 录屏元数据跨进程 + pipeline dryRun (#25)
+
+
 ### 新增
 
 - `ui_pipeline` 支持 `dryRun`：只返回将要执行的命令与产物路径，不调用模型/浏览器、不落盘（triage 的一次 LLM 调用不再被误触发）。
