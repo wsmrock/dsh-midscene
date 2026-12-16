@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.2] - 2026-12-16
+
+### Fixed
+
+- 设置页「复用 DSH 已配置模型」的 provider 下拉为空：官方模型页把 `llm/listProviders`（运行态已注册）与 `llm/listConfigurableProviders`（配置里声明的，`ydy-deepseek` 这类自建 provider 只在这里）拼起来用，插件此前只读前者。
+- client 半身的 `inject` 补 `remote`（只有 `remote.llm` 时拿不到 `ctx.remote`），并在取不到目录时在页面显示原因，不再静默降级成手填。
+- 模型目录为空时也回退成文本输入，避免出现选项为空的死下拉。
+
 ## [0.3.1] - 2026-12-16
 
 ### Added

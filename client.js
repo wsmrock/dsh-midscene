@@ -68,15 +68,32 @@ window.__ModuleLoader__.load({
     }
 
     async function remoteProviderList(ctx) {
-      try {
-        const list = await ctx.remote.llm.listProviders();
-        if (list && list.ok && Array.isArray(list.value)) {
-          return list.value.map((p) => ({ id: p.id, name: p.name || p.id }));
-        }
-      } catch {
-        // 远端不可用：降级为文本输入
+      // 官方模型页把「已注册的运行态 provider」与「配置里声明的 provider」拼在一起：
+      // ydy-deepseek 这类用户自建 provider 只出现在 listConfigurableProviders 里。
+      const settled = await Promise.allSettled([
+        ctx.remote.llm.listProviders(),
+        ctx.remote.llm.listConfigurableProviders(),
+      ]);
+      const registered = settled[0].status === 'fulfilled' && settled[0].value?.ok
+        ? settled[0].value.value || []
+        : [];
+      const declared = settled[1].status === 'fulfilled' && settled[1].value?.ok
+        ? settled[1].value.value || []
+        : [];
+      if (registered.length === 0 && declared.length === 0) return null;
+      const rows = new Map();
+      for (const entry of declared) {
+        const id = entry?.provider;
+        if (!id) continue;
+        rows.set(id, { id, name: entry.displayName || id });
       }
-      return null;
+      for (const provider of registered) {
+        const id = provider?.id;
+        if (!id) continue;
+        const existing = rows.get(id);
+        if (!existing) rows.set(id, { id, name: provider.name || id });
+      }
+      return [...rows.values()];
     }
 
     async function remoteModelList(ctx, providerId) {
@@ -84,11 +101,12 @@ window.__ModuleLoader__.load({
       try {
         const found = await ctx.remote.llm.discoverModels('llm-pi-ai', { provider: providerId });
         if (found && found.ok && Array.isArray(found.value)) {
-          return found.value.map((m) => ({
+          const mapped = found.value.map((m) => ({
             id: m.id,
             name: m.name || m.id,
             vision: Array.isArray(m.inputModalities) ? m.inputModalities.includes('image') : undefined,
           }));
+          return mapped.length > 0 ? mapped : null;
         }
       } catch {
         // 同上：拿不到就让用户手填
@@ -113,7 +131,13 @@ window.__ModuleLoader__.load({
       }, [snapshot]);
       useEffect(() => {
         let alive = true;
-        remoteProviderList(ctx).then((list) => { if (alive) setProviders(list); });
+        remoteProviderList(ctx).then((list) => {
+          if (!alive) return;
+          setProviders(list);
+          setRemoteError(list === null
+            ? '读不到 DSH 模型目录（ctx.remote.llm 不可用），已降级为手填；DSH 升级后请反馈。'
+            : '');
+        });
         return () => { alive = false; };
       }, [ctx]);
 
@@ -272,7 +296,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'configForms', 'remote.llm'],
+    inject: ['slots', 'configForms', 'remote', 'remote.llm'],
       apply(ctx) {
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
