@@ -1,0 +1,9 @@
+node_modules/
+_tmp/
+*.log
+*.webm
+*.mp4
+midscene_run/
+_analysis/
+.DS_Store
+Thumbs.db

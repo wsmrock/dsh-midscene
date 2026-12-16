@@ -1,0 +1,26 @@
+dsh-midscene
+Copyright (c) 2026 wsmrock
+
+This product is MIT-licensed (see LICENSE). It bundles or depends on the following
+third-party components; each remains under its own license.
+
+--------------------------------------------------------------------------------
+@midscene/web (Midscene.js) — MIT License
+Copyright (c) Midscene.js contributors (web-infra-dev)
+https://github.com/web-infra-dev/midscene
+
+--------------------------------------------------------------------------------
+Playwright and @playwright/test — Apache License 2.0
+Copyright (c) Microsoft Corporation
+https://github.com/microsoft/playwright
+The Apache 2.0 license text is available at
+http://www.apache.org/licenses/LICENSE-2.0
+
+--------------------------------------------------------------------------------
+Icon: assets/icon.svg is drawn for this plugin (simple geometry, no third-party
+artwork). The plugin UI text and Chinese/English locale strings are original.
+
+--------------------------------------------------------------------------------
+Screenshots and page text produced by this plugin are sent to the model endpoint
+configured in ~/.dsh/secrets/midscene-model.env. Do not point the plugin at
+services you are not allowed to send page content to.

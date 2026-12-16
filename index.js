@@ -1,0 +1,1111 @@
+/**
+ * dsh-midscene —— 以自然语言看屏、操作的 UI 自动化插件（host 半身）。
+ *
+ * 设计（对应 docs/dsh-midscene-插件方案.md §2/§3）：
+ *   agent → 本插件 10 个工具 → stdio JSON Lines → runner/bridge.mjs（常驻子进程）
+ *   runner 持有 Playwright 自管 Chrome 与 Midscene agent；模型密钥只在 runner 子进程里注入。
+ *
+ * 工具面收敛为 8 个 UI 工具 + 2 个执行工具；pipeline 脚本不进工具面。
+ * 统一返回壳：{ ok, runId, durationMs, summary, screenshot?, reportPath?, error? }。
+ *
+ * @module dsh-midscene
+ */
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_BLOCKED_URL_PATTERNS,
+  DEFAULT_HTTP_HOSTS,
+  checkCommand,
+  pickHeaders,
+  tokenize,
+  urlAllowed,
+} from './lib/policy.mjs';
+import { parseCredentials, missingCreds } from './lib/creds.mjs';
+
+export const name = 'midscene';
+export const inject = ['tools'];
+
+const DEFAULT_ENV_FILE = join(homedir(), '.dsh', 'secrets', 'midscene-model.env');
+const DEFAULT_CRED_FILE = join(homedir(), '.dsh', 'secrets', 'ecloud-ram-<account>.txt');
+const DEFAULT_BLOCKED = DEFAULT_BLOCKED_URL_PATTERNS;
+
+/** 插件自身目录：runner 与安装脚本都相对它定位，不依赖工作区布局。 */
+const PLUGIN_ROOT = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_RUNNER_PATH = join(PLUGIN_ROOT, 'runner', 'bridge.mjs');
+const RUNNER_DEPS_DIR = join(PLUGIN_ROOT, 'runner', 'node_modules', '@midscene', 'web');
+const SETUP_HINT = `node "${join(PLUGIN_ROOT, 'scripts', 'setup.mjs')}"`;
+
+/** 单个工具调用上限（方案 §3：模型慢调用 90s，执行工具 120s）。 */
+const UI_CALL_TIMEOUT_MS = 100000;
+const EXEC_CALL_TIMEOUT_MS = 120000;
+
+class RunnerBridge {
+  constructor({ runnerPath, workspace, envFile }) {
+    this.runnerPath = runnerPath;
+    this.workspace = resolve(workspace);
+    this.envFile = envFile;
+    this.child = null;
+    this.rl = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.stderrTail = [];
+  }
+
+  ensureChild() {
+    if (this.child) return this.child;
+    const child = spawn(process.execPath, [this.runnerPath], {
+      cwd: this.workspace,
+      env: {
+        ...process.env,
+        MIDSCENE_MODEL_ENV: this.envFile,
+        DSH_MIDSCENE_WORKSPACE: this.workspace,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    this.child = child;
+    child.stdin.on('error', (err) => {
+      this.failPending(new Error('midscene runner stdin 写入失败：' + (err?.message || err)));
+      this.child = null;
+      this.rl = null;
+    });
+    this.rl = createInterface({ input: child.stdout });
+    this.rl.on('line', (line) => this.onLine(line));
+    child.stderr.on('data', (chunk) => {
+      this.stderrTail.push(String(chunk));
+      if (this.stderrTail.length > 40) this.stderrTail.shift();
+    });
+    const onGone = () => {
+      this.child = null;
+      this.rl = null;
+      this.failPending(new Error('midscene runner 意外退出：' + this.stderrTail.slice(-3).join(' ').slice(-400)));
+    };
+    child.on('exit', onGone);
+    child.on('error', onGone);
+    return child;
+  }
+
+  /** 用会话工作区覆盖构建期推导值；runner 已启动时只允许同值（防证据落错目录）。 */
+  useWorkspace(workspace) {
+    if (typeof workspace !== 'string' || workspace.trim() === '') return;
+    const next = resolve(workspace.trim());
+    if (next === this.workspace) return;
+    if (this.child) {
+      const err = new Error(`会话工作区 ${next} 与已启动 runner 的工作区 ${this.workspace} 不一致，请先 ui_close`);
+      err.dshClass = 'E_WORKSPACE_MISMATCH';
+      throw err;
+    }
+    this.workspace = next;
+  }
+
+  failPending(err) {
+    const reason = err instanceof Error ? err : new Error(String(err));
+    for (const [, entry] of this.pending) {
+      clearTimeout(entry.timer);
+      entry.reject(reason);
+    }
+    this.pending.clear();
+  }
+
+  onLine(line) {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const entry = this.pending.get(msg.id);
+    if (!entry) return;
+    this.pending.delete(msg.id);
+    clearTimeout(entry.timer);
+    if (msg.ok) entry.resolve(msg.result);
+    else {
+      const err = new Error(msg.error?.message || 'midscene runner 返回失败');
+      err.dshClass = msg.error?.class || 'Error';
+      entry.reject(err);
+    }
+  }
+
+  call(cmd, args = {}, timeoutMs = UI_CALL_TIMEOUT_MS) {
+    if (this.child && (!this.child.stdin || !this.child.stdin.writable)) this.stop();
+    const child = this.ensureChild();
+    const id = this.nextId++;
+    return new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`midscene runner 调用超时（${cmd}, ${Math.round(timeoutMs / 1000)}s）`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve: resolvePromise, reject, timer });
+      try {
+        child.stdin.write(JSON.stringify({ id, cmd, args }) + '\n');
+      } catch (err) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(new Error('midscene runner 写入失败：' + (err?.message || err)));
+      }
+    });
+  }
+
+  stop() {
+    const child = this.child;
+    this.child = null;
+    this.rl = null;
+    this.failPending(new Error('插件已停止，进行中的 midscene 调用被取消'));
+    if (child) {
+      try { child.stdin.end(); } catch {}
+      const timer = setTimeout(() => {
+        try { if (!child.killed) child.kill(); } catch {}
+      }, 800);
+      timer.unref?.();
+    }
+  }
+}
+
+function compileParameters(spec) {
+  const properties = {};
+  const required = [];
+  for (const [key, prop] of Object.entries(spec)) {
+    if (prop?.required === true) required.push(key);
+    const node = {};
+    if (typeof prop?.type === 'string') node.type = prop.type;
+    if (typeof prop?.description === 'string') node.description = prop.description;
+    if (prop?.type === 'object' && prop.properties) node.properties = prop.properties;
+    properties[key] = node;
+  }
+  return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
+}
+
+function textRenderer(lines) {
+  return (args, value) => {
+    const out = lines(args, value).slice();
+    const err = value && value.ok === false ? value.error : null;
+    if (err) out.push(`error: ${err.class ?? 'Error'}: ${err.message ?? '-'}`);
+    return [{ type: 'text', text: out.join('\n') }];
+  };
+}
+
+function shell({ ok, runId = null, startedAt, data, summary, screenshot = null, reportPath = null, error = null }) {
+  return {
+    ok,
+    runId,
+    durationMs: startedAt ? Date.now() - startedAt : null,
+    summary,
+    ...(screenshot ? { screenshot } : {}),
+    ...(reportPath ? { reportPath } : {}),
+    ...(error ? { error } : ok ? {} : { error: { class: 'E_TOOL_FAILED', message: summary || '工具执行失败' } }),
+    data,
+  };
+}
+
+function asRecord(value) {
+  return typeof value === 'object' && value !== null ? value : {};
+}
+
+function toErrorPayload(err) {
+  return { class: err?.dshClass || err?.name || 'Error', message: String(err?.message || err).slice(0, 600) };
+}
+
+function buildUiTools(bridge, config) {
+  const blockedUrlPatterns =
+    Array.isArray(config.blockedUrlPatterns) && config.blockedUrlPatterns.length > 0
+      ? config.blockedUrlPatterns
+      : DEFAULT_BLOCKED;
+  const tools = [];
+
+  tools.push({
+    name: 'ui_open',
+    isConcurrencySafe: () => false,
+    description:
+      '打开或连接浏览器并可选导航。默认自管无头 Chrome；persistentProfile 传用户目录、storageStatePath 传登录态 JSON、cdpEndpoint 连接已开浏览器。首次调用时启动 runner。',
+    parameters: compileParameters({
+      url: { type: 'string', description: '要打开的地址；省略则复用当前页。' },
+      storageStatePath: { type: 'string', description: '登录态 storageState JSON 路径（如 _tmp/storage-state.json）。' },
+      persistentProfile: { type: 'string', description: 'Chrome 用户数据目录（持久化登录用）；与 storageStatePath 二选一。' },
+      cdpEndpoint: { type: 'string', description: 'CDP 地址，如 http://127.0.0.1:9222 或 ws://...；用于接管已开浏览器。' },
+      headless: { type: 'boolean', description: '是否无头，默认 true。' },
+      viewport: {
+        type: 'object',
+        description: '视口尺寸 {w,h}。',
+        properties: { w: { type: 'number' }, h: { type: 'number' } },
+      },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_open: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `url: ${asRecord(value).data?.url ?? '-'}`,
+        `title: ${asRecord(value).data?.title ?? '-'}`,
+        ...(asRecord(value).screenshot ? [`screenshot: ${asRecord(value).screenshot}`] : []),
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('open', { ...args, blockedUrlPatterns });
+        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: `已打开 ${data.url}`, screenshot: data.screenshot ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'open 失败', error: toErrorPayload(err) });
+      }
+    },
+    guidance: {
+      section: 'tools-midscene-ui',
+      order: 'TOOL_COMPUTER_USE',
+      text: 'dsh-midscene（ui_* 工具）：先 ui_open 打开页面，再用 ui_act 以自然语言操作；ui_assert/ui_query 断言与抽取；证据截图与报告落 _tmp/midscene_run/<runId>/。遇到灰置/禁用项不要反复 ui_act 硬点，改用 exec_ps 跑 DOM 探针取属性。',
+    },
+  });
+
+  tools.push({
+    name: 'ui_act',
+    isConcurrencySafe: () => false,
+    description:
+      '用自然语言执行一次页面操作（点击/输入/滚动/拖拽等）。prompt 与 back 至少给其一；back=true 执行浏览器后退。deepThink 让模型先规划、deepLocate 增强元素定位；返回官方 act 摘要 + 截图 + 报告路径。',
+    parameters: compileParameters({
+      prompt: { type: 'string', description: '自然语言动作，如“点击登录按钮”。' },
+      back: { type: 'boolean', description: '为 true 时执行 page.goBack()，此时 prompt 可省。' },
+      deepThink: { type: 'boolean', description: '深度思考模式（更慢更准）。' },
+      deepLocate: { type: 'boolean', description: '增强定位模式。' },
+      timeoutMs: { type: 'number', description: '单次动作超时，默认 90000。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_act: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `summary: ${asRecord(value).data?.summary ?? asRecord(value).summary ?? '-'}`,
+        `url: ${asRecord(value).data?.url ?? '-'}`,
+        ...(asRecord(value).screenshot ? [`screenshot: ${asRecord(value).screenshot}`] : []),
+        ...(asRecord(value).reportPath ? [`report: ${asRecord(value).reportPath}`] : []),
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.prompt && !args.back) {
+        return shell({
+          ok: false, data: null, startedAt, summary: '参数错误：prompt 与 back 至少给其一',
+          error: { class: 'E_INVALID_INPUT', message: 'prompt 与 back 至少给其一（本地拒绝，不发起模型调用）' },
+        });
+      }
+      try {
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 90000, 5000), 100000);
+        const data = await bridge.call('act', args, timeoutMs);
+        return shell({ ok: true, data, startedAt, summary: String(data.summary ?? '已执行'), screenshot: data.screenshot ?? null, reportPath: data.reportPath ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: `act 失败：${String(err?.message || err).slice(0, 160)}`, screenshot: null, error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_tap',
+    isConcurrencySafe: () => false,
+    description: '直接点击页面上描述的元素（即时操作，不经过规划，比 ui_act 快、确定性更高）。deepLocate 默认开，增强元素定位。',
+    parameters: compileParameters({
+      prompt: { type: 'string', required: true, description: '目标元素描述，如“登录按钮”。' },
+      deepLocate: { type: 'boolean', description: '增强定位，默认 true。' },
+      timeoutMs: { type: 'number', description: '超时，默认 60000。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_tap: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `url: ${asRecord(value).data?.url ?? '-'}`,
+        ...(asRecord(value).screenshot ? [`screenshot: ${asRecord(value).screenshot}`] : []),
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.prompt) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：prompt 必填', error: { class: 'E_INVALID_INPUT', message: 'prompt 必填（本地拒绝）' } });
+      }
+      try {
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 60000, 5000), 100000);
+        const data = await bridge.call('tap', args, timeoutMs);
+        return shell({ ok: true, data, startedAt, summary: `已点击：${args.prompt}`, screenshot: data.screenshot ?? null, reportPath: data.reportPath ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: `tap 失败：${String(err?.message || err).slice(0, 160)}`, screenshot: null, error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_input',
+    isConcurrencySafe: () => false,
+    description: '向页面上描述的元素输入文本（即时操作）。prompt 描述目标输入框，value 为要写入的内容。',
+    parameters: compileParameters({
+      prompt: { type: 'string', required: true, description: '目标输入框描述，如“搜索框”。' },
+      value: { type: 'string', required: true, description: '要输入的文本。' },
+      timeoutMs: { type: 'number', description: '超时，默认 60000。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_input: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `url: ${asRecord(value).data?.url ?? '-'}`,
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.prompt || typeof args.value !== 'string') {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：prompt 与 value 必填', error: { class: 'E_INVALID_INPUT', message: 'prompt 与 value 必填（本地拒绝）' } });
+      }
+      try {
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 60000, 5000), 100000);
+        const data = await bridge.call('input', args, timeoutMs);
+        return shell({ ok: true, data, startedAt, summary: `已输入：${args.value.slice(0, 40)}`, screenshot: data.screenshot ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: `input 失败：${String(err?.message || err).slice(0, 160)}`, screenshot: null, error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_boolean',
+    isConcurrencySafe: () => false,
+    description: '判断页面是否满足某个条件，返回 true/false（不抛错，适合做分支）。',
+    parameters: compileParameters({
+      prompt: { type: 'string', required: true, description: '是/否问题，如“页面是否显示登录弹窗”。' },
+      timeoutMs: { type: 'number', description: '超时，默认 60000。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_boolean: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `answer: ${asRecord(value).data?.answer ?? '-'}`,
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.prompt) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：prompt 必填', error: { class: 'E_INVALID_INPUT', message: 'prompt 必填（本地拒绝）' } });
+      }
+      try {
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 60000, 5000), 100000);
+        const data = await bridge.call('boolean', args, timeoutMs);
+        return shell({ ok: true, data, startedAt, summary: `判定结果：${data.answer ? '是' : '否'}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'boolean 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_assert',
+    isConcurrencySafe: () => false,
+    description:
+      '断言页面满足某个视觉/文案条件，失败时抛错并附截图。retries 次重试（每次都是一次模型调用），intervalMs 默认 3000；不带 timeoutMs（官方 assert 无超时参数）。',
+    parameters: compileParameters({
+      assertion: { type: 'string', required: true, description: '断言内容，如“页面包含‘登录成功’”。' },
+      errorMsg: { type: 'string', description: '失败时自定义错误文案。' },
+      retries: { type: 'number', description: '重试次数，默认 0。' },
+      intervalMs: { type: 'number', description: '重试间隔，默认 3000。' },
+      context: { type: 'string', description: '额外上下文提示。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_assert: ${asRecord(value).ok ? 'pass' : 'fail'}`,
+        `message: ${asRecord(value).data?.message ?? asRecord(value).error?.message ?? '-'}`,
+        ...(asRecord(value).screenshot ? [`screenshot: ${asRecord(value).screenshot}`] : []),
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.assertion) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：assertion 必填', error: { class: 'E_INVALID_INPUT', message: 'assertion 必填（本地拒绝）' } });
+      }
+      try {
+        const data = await bridge.call('assert', args);
+        return shell({ ok: true, data, startedAt, summary: '断言通过', screenshot: data.screenshot ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: '断言失败', screenshot: null, error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_query',
+    isConcurrencySafe: () => false,
+    description: '从页面结构化提取数据。demand 是自然语言或“字段→类型”映射（官方 dataDemand，不是 JSON Schema）。需要严格校验时由调用方对返回结果本地校验。',
+    parameters: compileParameters({
+      demand: { type: 'string', required: true, description: '提取需求，如“提取所有卡片标题和价格”。' },
+      domIncluded: { type: 'boolean', description: '是否把 DOM 文本一并喂给模型。' },
+      screenshotIncluded: { type: 'boolean', description: '是否附带截图，默认 true。' },
+      context: { type: 'string', description: '额外上下文提示。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_query: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        'data: ' + JSON.stringify(asRecord(value).data?.data ?? null).slice(0, 1500),
+        ...(asRecord(value).data?.warning ? [`warning: ${asRecord(value).data.warning}`] : []),
+        ...(asRecord(value).screenshot ? [`screenshot: ${asRecord(value).screenshot}`] : []),
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.demand) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：demand 必填', error: { class: 'E_INVALID_INPUT', message: 'demand 必填（本地拒绝）' } });
+      }
+      try {
+        const data = await bridge.call('query', args);
+        return shell({ ok: true, data, startedAt, summary: data.warning ?? '已提取', screenshot: data.screenshot ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'query 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_screenshot',
+    isConcurrencySafe: () => false,
+    description: '对当前页截图。outPath 可指定落盘位置（如 issues/<单>/logs/xxx.png）；不给时落本次 run 的 screenshots 目录。',
+    parameters: compileParameters({
+      outPath: { type: 'string', description: '截图输出路径（绝对路径或相对 workspace）。' },
+      fullPage: { type: 'boolean', description: '是否整页截图（注意：本站滚动在内层容器，fullPage 通常无效）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_screenshot: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `file: ${asRecord(value).data?.file ?? asRecord(value).screenshot ?? '-'}`,
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('screenshot', args);
+        return shell({ ok: true, data, startedAt, summary: `已截图 ${data.file}`, screenshot: data.file ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'screenshot 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_tabs',
+    isConcurrencySafe: () => false,
+    description: '列出所有标签页（index/url/title）；传 index 则切换到该标签页。',
+    parameters: compileParameters({
+      index: { type: 'number', description: '要切换到的标签页下标；省略则只列出。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const d = asRecord(value).data;
+        if (Array.isArray(d?.tabs)) {
+          return ['标签页：', ...d.tabs.map((t) => `- [${t.index}]${t.index === d.activeIndex ? '*' : ' '} ${t.title || '(无标题)'} ${t.url}`)];
+        }
+        return [`ui_tabs: ${asRecord(value).ok ? 'ok' : 'failed'}`, `url: ${d?.url ?? '-'}`];
+      }),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('tabs', args);
+        const summary = args.index === undefined ? `共 ${data.tabs?.length ?? 0} 个标签页` : `已切到 ${data.url}`;
+        return shell({ ok: true, data, startedAt, summary });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'tabs 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_switch_tab',
+    isConcurrencySafe: () => false,
+    description: '切换到指定下标的标签页并用它作为后续操作的页面（等价 ui_tabs 传 index，单独成工具便于连续切换）。',
+    parameters: compileParameters({
+      index: { type: 'number', required: true, description: '目标标签页下标（0 起）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_switch_tab: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `url: ${asRecord(value).data?.url ?? '-'}`,
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!Number.isInteger(Number(args.index))) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：index 必填整数', error: { class: 'E_INVALID_INPUT', message: 'index 必须是整数（本地拒绝）' } });
+      }
+      try {
+        const data = await bridge.call('tabs', { index: Number(args.index) });
+        return shell({ ok: true, data, startedAt, summary: `已切到 ${data.url}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'switch_tab 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_record',
+    isConcurrencySafe: () => false,
+    description:
+      '录屏控制：start=true 必须在 ui_open 之前调用（开启记录后才启动浏览器）；stop=true 关闭浏览器并返回 videoFile（webm）。转 mp4 用 D:/tools/ffmpeg/bin/ffmpeg.exe。',
+    parameters: compileParameters({
+      start: { type: 'boolean', description: '开始录制（须在 open 前）。' },
+      stop: { type: 'boolean', description: '停止录制并关闭浏览器，返回视频路径。' },
+      outDir: { type: 'string', description: '视频输出目录，默认本次 run 的 video/。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [
+        `ui_record: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+        `detail: ${JSON.stringify(asRecord(value).data ?? null)}`,
+      ]),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      if (!args.start && !args.stop) {
+        return shell({ ok: false, data: null, startedAt, summary: '参数错误：start 或 stop 必填', error: { class: 'E_INVALID_INPUT', message: 'start 与 stop 至少给其一' } });
+      }
+      try {
+        const data = await bridge.call('record', args);
+        return shell({ ok: true, data, startedAt, summary: args.stop ? `已停止录制 ${data.videoFile ?? '(未拿到路径)'}` : `录制中 → ${data.dir}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'record 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_login',
+    isConcurrencySafe: () => false,
+    description:
+      '登录移动云 RAM 账号（凭据默认读 ~/.dsh/secrets/ecloud-ram-<account>.txt，也可传参覆盖）。返回 stage=captcha 时，用 read_image 看 captchaImage 算出算术答案，再调 ui_login_code(code) 完成登录。',
+    parameters: compileParameters({
+      main: { type: 'string', description: '主账号名（省略则读凭据文件）。' },
+      ramUser: { type: 'string', description: 'RAM 用户名（省略则读凭据文件）。' },
+      password: { type: 'string', description: 'RAM 用户密码（省略则读凭据文件）。' },
+      loginUrl: { type: 'string', description: '登录页地址，默认 https://ecloud.10086.cn/op-login-static/login/ram。' },
+      storageStatePath: { type: 'string', description: '登录成功后导出登录态 JSON（工作区相对路径）。' },
+      headless: { type: 'boolean', description: '是否无头，默认 true。' },
+    }),
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          stage: { type: 'string' },
+          url: { type: 'string' },
+          storageStatePath: { type: 'string' },
+          captchaImage: { type: 'string' },
+          reportPath: { type: 'string' },
+        },
+        additionalProperties: true,
+      },
+      render(args, value) {
+        const v = asRecord(value);
+        return [
+          { type: 'text', text: v.stage === 'captcha' ? '登录需要验证码' : '登录成功' },
+          value,
+        ];
+      },
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      const credFile = resolve(String(config.credFile ?? DEFAULT_CRED_FILE));
+      const creds = { main: args.main, ramUser: args.ramUser, password: args.password };
+      let missing = missingCreds(creds);
+      if (missing.length > 0) {
+        let text = '';
+        try {
+          text = readFileSync(credFile, 'utf8');
+        } catch {
+          text = '';
+        }
+        const fromFile = parseCredentials(text);
+        for (const k of missing) creds[k] = fromFile[k] ?? creds[k];
+        missing = missingCreds(creds);
+      }
+      if (missing.length > 0) {
+        return shell({
+          ok: false,
+          data: null,
+          startedAt,
+          summary: '凭据缺失',
+          error: {
+            class: 'E_INVALID_INPUT',
+            message: `缺少凭据字段：${missing.join(', ')}；可在参数里直接传，或补到 ${credFile}`,
+          },
+        });
+      }
+      try {
+        const data = await bridge.call(
+          'login',
+          { ...creds, loginUrl: args.loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns },
+          130000,
+        );
+        return shell({
+          ok: true,
+          data,
+          startedAt,
+          summary: data.stage === 'captcha' ? '需要验证码：看 captchaImage 后调 ui_login_code' : '登录成功',
+          screenshot: data.captchaImage ?? data.screenshot ?? null,
+          reportPath: data.reportPath ?? null,
+        });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: '登录失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_login_code',
+    isConcurrencySafe: () => false,
+    description: '提交登录验证码（算术题答案）。失败会返回 retry=true 与新验证码图。',
+    parameters: compileParameters({
+      code: { type: 'string', description: '验证码答案（如 "14"）。' },
+      storageStatePath: { type: 'string', description: '登录成功后导出登录态 JSON（工作区相对路径）。' },
+    }),
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          stage: { type: 'string' },
+          retry: { type: 'boolean' },
+          url: { type: 'string' },
+          storageStatePath: { type: 'string' },
+          captchaImage: { type: 'string' },
+        },
+        additionalProperties: true,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: asRecord(value).stage === 'captcha' ? '验证码失败，请重试' : '登录成功' }, value];
+      },
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call(
+          'login_code',
+          { code: args.code, storageStatePath: args.storageStatePath, blockedUrlPatterns },
+          130000,
+        );
+        return shell({
+          ok: true,
+          data,
+          startedAt,
+          summary: data.stage === 'captcha' ? '验证码未通过，已生成新验证码图' : '登录成功',
+          screenshot: data.captchaImage ?? data.screenshot ?? null,
+        });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: '验证码提交失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_login_state',
+    isConcurrencySafe: () => false,
+    description: '把当前浏览器登录态导出为 storageState JSON（默认 _tmp/storage-state.json），供后续 ui_open({storageStatePath}) 免登录复用。',
+    parameters: compileParameters({
+      outPath: { type: 'string', description: '导出路径（工作区相对），默认 _tmp/storage-state.json。' },
+    }),
+    output: {
+      schema: {
+        type: 'object',
+        properties: { file: { type: 'string' } },
+        additionalProperties: true,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: '已导出登录态' }, value];
+      },
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('login_state', { outPath: args.outPath }, 15000);
+        return shell({ ok: true, data, startedAt, summary: '已导出登录态：' + String(data.file ?? '') });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: '导出登录态失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+
+  tools.push({
+    name: 'ui_close',
+    isConcurrencySafe: () => false,
+    description: '关闭浏览器与 Midscene 会话，释放 Chrome 进程。keepState 预留（当前实现总是关闭）。',
+    parameters: compileParameters({
+      keepState: { type: 'boolean', description: '预留参数，当前未生效。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => [`ui_close: ${asRecord(value).ok ? 'ok' : 'failed'}`, `runId: ${asRecord(value).runId ?? '-'}`]),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('close', asRecord(rawArgs));
+        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: '已关闭浏览器会话' });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'close 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
+    name: 'ui_status',
+    isConcurrencySafe: () => true,
+    description: '查看 Midscene 会话状态：模型配置是否就绪、浏览器是否在跑、当前页地址、本次 runId 与证据目录。',
+    parameters: compileParameters({}),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const d = asRecord(value).data;
+        return [
+          `ui_status: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+          `model: ${d?.model?.ready ? 'ready' : 'not configured'}${d?.model?.name ? ` (${d.model.name})` : ''}${d?.model?.missing?.length ? ` (missing: ${d.model.missing.join(',')})` : ''}`,
+          `browser: ${d?.browser ?? '-'}`,
+          `page: ${d?.pageUrl ?? '-'}`,
+          `runId: ${asRecord(value).runId ?? d?.runId ?? '-'}`,
+          `runDir: ${d?.runDir ?? '-'}`,
+        ];
+      }),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('status', asRecord(rawArgs));
+        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: `浏览器${data.browser === 'running' ? '运行中' : '未启动'}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'status 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  const reportTool = {
+    name: 'ui_report',
+    isConcurrencySafe: () => true,
+    description: '返回本次会话的 Midscene HTML 报告、截图列表、actions.jsonl 路径与 runDir，供取证归档。',
+    parameters: compileParameters({}),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const d = asRecord(value).data;
+        return [
+          `ui_report: ${asRecord(value).ok ? 'ok' : 'failed'}`,
+          `runId: ${asRecord(value).runId ?? d?.runId ?? '-'}`,
+          `report: ${d?.reportPath ?? '(暂无，先执行一次带模型的动作)'}`,
+          `runDir: ${d?.runDir ?? '-'}`,
+          `actions: ${d?.actionsFile ?? '-'}`,
+          `screenshots: ${Array.isArray(d?.screenshots) ? d.screenshots.length : 0}`,
+        ];
+      }),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('report', asRecord(rawArgs));
+        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: '报告路径已返回' });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'report 失败', error: toErrorPayload(err) });
+      }
+    },
+  };
+  tools.push(reportTool);
+
+  return tools;
+}
+
+
+function runPs(command, timeoutMs, cwd) {
+  const argv = tokenize(command);
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = spawn(argv[0], argv.slice(1), { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    } catch (err) {
+      resolvePromise({ code: null, stdout: '', stderr: String(err?.message || err) });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let timer;
+    const killTree = () => {
+      try {
+        const tk = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+        tk.on('error', () => {});
+      } catch {}
+      try { child.kill(); } catch {}
+    };
+    timer = setTimeout(killTree, timeoutMs);
+    child.stdout.on('data', (c) => { stdout = (stdout + String(c)).slice(-8000); });
+    child.stderr.on('data', (c) => { stderr = (stderr + String(c)).slice(-4000); });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolvePromise({ code: null, stdout, stderr: String(err?.message || err) });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolvePromise({ code: code ?? null, stdout: stdout.trim(), stderr: stderr.trim() });
+    });
+  });
+}
+
+function buildExecTools(config, workspace) {
+  const allowHosts = Array.isArray(config.allowedHttpHosts) && config.allowedHttpHosts.length > 0
+    ? config.allowedHttpHosts
+    : DEFAULT_HTTP_HOSTS;
+  const tools = [];
+
+  tools.push({
+    name: 'exec_ps',
+    isConcurrencySafe: () => false,
+    description:
+      '在 workspace 下执行只读命令（白名单：python scripts/*.py、node scripts/*、git 只读子命令、rg、where、pytest）。禁止管道下载、递归删除、关机等。',
+    parameters: compileParameters({
+      command: { type: 'string', required: true, description: '要执行的命令（单条，白名单校验）。' },
+      timeoutMs: { type: 'number', description: '超时，默认 120000。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const d = asRecord(value).data;
+        const lines = [`exec_ps: ${asRecord(value).ok ? 'ok' : 'failed'} (exit ${d?.code ?? '-'})`];
+        if (d?.stdout) lines.push('--- stdout ---', d.stdout.slice(-4000));
+        if (d?.stderr) lines.push('--- stderr ---', d.stderr.slice(-2000));
+        const e = asRecord(value).error;
+        if (!asRecord(value).ok && e.class) lines.push(`error: ${e.class}: ${e.message ?? ''}`);
+        return lines;
+      }),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      const command = typeof args.command === 'string' ? args.command.trim() : '';
+      const verdict = checkCommand(command);
+      if (verdict) {
+        const summary =
+          verdict.class === 'E_INVALID_INPUT' ? '参数错误：command 必填'
+          : verdict.class === 'E_BLOCKED_COMMAND' ? '命令被安全闸拦截'
+          : '命令不在白名单';
+        return shell({ ok: false, data: null, startedAt, summary, error: verdict });
+      }
+      const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || EXEC_CALL_TIMEOUT_MS, 5000), 180000);
+      let data;
+      try {
+        data = await runPs(command, timeoutMs, workspace);
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'exec_ps 异常', error: toErrorPayload(err) });
+      }
+      const ok = data.code === 0;
+      return shell({
+        ok,
+        data,
+        startedAt,
+        summary: ok ? `命令完成：${command.slice(0, 80)}` : `命令退出码 ${data.code}`,
+        error: ok ? null : { class: 'E_COMMAND_FAILED', message: String(data.stderr || '').slice(0, 300) || `退出码 ${data.code}` },
+      });
+    },
+  });
+
+  tools.push({
+    name: 'exec_http',
+    isConcurrencySafe: () => true,
+    description:
+      '只读 HTTP 请求（GET/HEAD），用于核对接口返回。域名白名单：ecloud.10086.cn、moma.cmecloud.cn（可在配置里扩展）。禁止 POST/PUT/DELETE。',
+    parameters: compileParameters({
+      method: { type: 'string', description: 'GET 或 HEAD，默认 GET。' },
+      url: { type: 'string', required: true, description: '完整 URL。' },
+      headers: { type: 'object', description: '附加请求头对象。', properties: {} },
+      timeoutMs: { type: 'number', description: '超时，默认 30000。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const d = asRecord(value).data;
+        const lines = [`exec_http: ${asRecord(value).ok ? 'ok' : 'failed'} ${d?.status ?? ''} ${d?.url ?? ''}`];
+        const err = asRecord(value).error;
+        if (err) lines.push(`error: ${err.class ?? ''} ${err.message ?? ''}`);
+        if (d?.bodyPreview) lines.push(d.bodyPreview.slice(0, 1200));
+        return lines;
+      }),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      const method = ['GET', 'HEAD'].includes(String(args.method || 'GET').toUpperCase()) ? String(args.method || 'GET').toUpperCase() : 'GET';
+      const url = typeof args.url === 'string' ? args.url : '';
+      if (!['GET', 'HEAD'].includes(method)) {
+        return shell({ ok: false, data: null, startedAt, summary: '方法不在白名单', error: { class: 'E_NOT_ALLOWED', message: '只允许 GET/HEAD' } });
+      }
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return shell({ ok: false, data: null, startedAt, summary: 'URL 非法', error: { class: 'E_INVALID_INPUT', message: 'URL 非法：' + url.slice(0, 120) } });
+      }
+      if (!urlAllowed(parsed.host, allowHosts)) {
+        return shell({ ok: false, data: null, startedAt, summary: '域名不在白名单', error: { class: 'E_NOT_ALLOWED', message: `域名 ${parsed.host} 不在白名单` } });
+      }
+      const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 30000, 5000), 60000);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        let current = url;
+        let usedMethod = method;
+        let hops = 0;
+        let resp;
+        while (true) {
+          resp = await fetch(current, {
+            method,
+            headers: { ...pickHeaders(args.headers), 'user-agent': 'dsh-midscene/0.1' },
+            signal: controller.signal,
+            redirect: 'manual',
+          });
+          const location = resp.headers.get('location');
+          if (resp.status >= 300 && resp.status < 400 && location) {
+            if (hops >= 5) throw Object.assign(new Error('重定向超过 5 跳'), { __class: 'E_REDIRECT_BLOCKED' });
+            const next = new URL(location, current);
+            if (!urlAllowed(next.host, allowHosts)) {
+              throw Object.assign(new Error(`重定向目标 ${next.host} 不在白名单`), { __class: 'E_REDIRECT_BLOCKED' });
+            }
+            try { await resp.body?.cancel(); } catch {}
+            current = next.href;
+            hops += 1;
+            if (resp.status === 303) usedMethod = 'GET';
+            continue;
+          }
+          break;
+        }
+        const finalHost = new URL(resp.url || current).host;
+        if (!urlAllowed(finalHost, allowHosts)) {
+          throw Object.assign(new Error(`最终地址 ${finalHost} 不在白名单`), { __class: 'E_REDIRECT_BLOCKED' });
+        }
+        const text = method === 'HEAD' ? '' : (await resp.text()).slice(0, 8000);
+        const data = { status: resp.status, url: resp.url || url, requestMethod: usedMethod, headers: Object.fromEntries(resp.headers.entries()), bodyPreview: text };
+        return shell({ ok: resp.status < 400, data, startedAt, summary: `HTTP ${resp.status} ${url.slice(0, 100)}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: '请求失败', error: toErrorPayload(err) });
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  });
+
+  return tools;
+}
+
+/** 校验待打开/登录 URL：仅 http(s)，且不得命中只读红线；返回拒绝原因或 null。 */
+function blockedUrlReason(url, patterns) {
+  if (typeof url !== 'string' || url.trim() === '') return null;
+  if (!/^https?:\/\//i.test(url)) return `E_BLOCKED_URL: 仅允许 http(s) 地址（${url}）`;
+  for (const re of patterns) {
+    if (re.test(url)) return `E_BLOCKED_URL: ${url} 命中只读红线 ${re.source}`;
+  }
+  return null;
+}
+
+
+export function apply(ctx, config = {}) {
+  const workspace = resolve(config.workspace || process.cwd());
+  const runnerPath = resolve(config.runnerPath || DEFAULT_RUNNER_PATH);
+  const envFile = resolve(config.envFile || DEFAULT_ENV_FILE);
+  if (!existsSync(runnerPath)) {
+    ctx.logger?.warn?.(`[dsh-midscene] runner 不存在：${runnerPath}`);
+  } else if (!existsSync(RUNNER_DEPS_DIR)) {
+    ctx.logger?.warn?.(`[dsh-midscene] runner 依赖未安装，请先运行：${SETUP_HINT}`);
+  }
+  const runnerReady = existsSync(runnerPath) && existsSync(RUNNER_DEPS_DIR);
+  const bridge = new RunnerBridge({ runnerPath, workspace, envFile });
+  const workspaceOf = (exec) => {
+    const session = exec?.agent?.session;
+    const fromSession = sessionWorkspace(session);
+    if (fromSession) return fromSession;
+    try {
+      if (session && typeof ctx.workingDirectory?.get === 'function') {
+        return ctx.workingDirectory.get(session) || null;
+      }
+    } catch {
+      // 会话上下文不可用时退回配置/推导值
+    }
+    return null;
+  };
+  const uiTools = buildUiTools(bridge, config);
+  for (const tool of uiTools) {
+    const run = tool.execute;
+    tool.execute = async (args, exec) => {
+      if (!runnerReady) {
+        throw Object.assign(new Error(`runner 依赖未安装或缺少 runner 文件：请先运行 ${SETUP_HINT}`), {
+          __class: 'E_RUNNER_DEPS_MISSING',
+        });
+      }
+      const ws = workspaceOf(exec);
+      if (ws) bridge.useWorkspace(ws);
+      return run.call(tool, args, exec);
+    };
+  }
+  const execTools = buildExecTools({ ...config, blockedUrlPatterns: config.blockedUrlPatterns || DEFAULT_BLOCKED }, workspace);
+  const all = [...uiTools, ...execTools];
+  if (config.enableExecDb) {
+    ctx.logger?.info?.('[dsh-midscene] enableExecDb 已开启，但 exec_db 尚未实现，跳过注册');
+  }
+  const disposers = [];
+  for (const definition of all) {
+    disposers.push(ctx.tools.register({
+      ...definition,
+      output: definition.output ?? { schema: { type: 'object', additionalProperties: true } },
+    }));
+  }
+  const guardPatterns = (
+    Array.isArray(config.blockedUrlPatterns) && config.blockedUrlPatterns.length > 0
+      ? config.blockedUrlPatterns
+      : DEFAULT_BLOCKED
+  ).map((p) => (p instanceof RegExp ? p : new RegExp(String(p))));
+  if (typeof ctx.tools.guard === 'function') {
+    const guardDisposer = ctx.tools.guard((exec) => {
+      const name = exec?.definition?.name;
+      if (name !== 'ui_open' && name !== 'ui_login') return undefined;
+      const a = exec.arguments || {};
+      const url =
+        typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
+      return blockedUrlReason(url, guardPatterns) ?? undefined;
+    });
+    if (typeof guardDisposer === 'function') disposers.push(guardDisposer);
+  }
+
+
+  const teardown = () => {
+
+    bridge.stop();
+    for (const dispose of disposers) dispose();
+  };
+  if (typeof ctx.effect === 'function') ctx.effect(() => teardown, 'midscene.tools()');
+  else if (typeof ctx.on === 'function') ctx.on('dispose', teardown);
+}
+
+/**
+ * 从 session header 取会话创建时的工作目录（header.cwd）。
+ * Header 是 DSH 唯一稳定暴露“本会话目录”的字段（workingDirectory.get 在
+ * 未注册 projection 时会抛错或返回宿主默认目录）。
+ *
+ * @param {object | undefined} session 会话对象（exec.agent.session）。
+ * @returns {string | null} 绝对路径；不可用时 null。
+ */
+export function sessionWorkspace(session) {
+  const headerCwd = session?.header?.cwd;
+  if (typeof headerCwd === 'string' && isAbsolute(headerCwd)) return headerCwd;
+  return null;
+}
+
+export { RunnerBridge, buildUiTools, buildExecTools, blockedUrlReason, DEFAULT_RUNNER_PATH, PLUGIN_ROOT };

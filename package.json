@@ -1,0 +1,48 @@
+{
+  "name": "dsh-midscene",
+  "version": "0.2.0",
+  "description": "DeepSeek Harness 插件：用自然语言看屏、操作与断言浏览器（Playwright + Midscene），附只读命令与接口核对工具。",
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "check": "node --check index.js && node --check lib/policy.mjs && node --check runner/lib/env.mjs && node --check runner/bridge.mjs",
+    "ci": "node scripts/ci.mjs",
+    "test:integration": "node scripts/integration.mjs"
+  },
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale",
+    "assets",
+    "lib",
+    "runner",
+    "pipelines",
+    "scripts",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "icon": "./assets/icon.svg",
+  "keywords": ["dsh", "deepseek-harness", "plugin", "midscene", "playwright", "ui-automation"],
+  "author": "wsmrock",
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.3.0-rc.2"
+  }
+}

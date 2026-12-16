@@ -1,0 +1,668 @@
+#!/usr/bin/env node
+/**
+ * Midscene runner 常驻桥：与 DSH 插件通过 stdio 上的 JSON Lines 通信。
+ * 每一行请求：{"id":1,"cmd":"act","args":{...},"runId":"..."}
+ * 每一行响应：{"id":1,"ok":true,"result":{...}} 或 {"id":1,"ok":false,"error":{"class":"...","message":"..."}}
+ *
+ * 生命周期：插件启动本进程 → 首个 open 时拉起自管 Chrome → close 时销毁 → 进程退出。
+ * M0 状态下模型配置缺失时，act/ask/assert 返回 E_MODEL_NOT_CONFIGURED，status/open 仍可用。
+ */
+import { chromium } from "playwright";
+import { PlaywrightPageAgent } from "@midscene/web/playwright";
+import { appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+let WORKSPACE = process.env.DSH_MIDSCENE_WORKSPACE
+  ? resolve(process.env.DSH_MIDSCENE_WORKSPACE)
+  : resolve(__dirname, "..", "..", "..");
+const ENV_PATH = process.env.MIDSCENE_MODEL_ENV
+  ? resolve(process.env.MIDSCENE_MODEL_ENV)
+  : join(homedir(), ".dsh", "secrets", "midscene-model.env");
+
+const BLOCKED = [/\/order\b/, /\/pay\b/, /\/refund\b/, /\/billing\/export\b/];
+
+const state = {
+  runId: null,
+  runDir: null,
+  browser: null,
+  context: null,
+  agent: null,
+  page: null,
+  actionsFile: null,
+  recordDir: null,
+  seq: 0,
+};
+
+function nowStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function ensureRun(runId) {
+  if (!runId) {
+    if (state.runId) return state.runId;
+    runId = `${nowStamp()}-${Math.random().toString(16).slice(2, 6)}`;
+  }
+  if (state.runId === runId) return runId;
+  state.runId = runId;
+  state.runDir = join(WORKSPACE, "_tmp", "midscene_run", runId);
+  mkdirSync(join(state.runDir, "screenshots"), { recursive: true });
+  process.env.MIDSCENE_RUN_DIR = join(state.runDir, "midscene");
+  state.actionsFile = join(state.runDir, "actions.jsonl");
+  state.seq = 0;
+  return runId;
+}
+
+function logAction(entry) {
+  try {
+    appendFileSync(state.actionsFile, JSON.stringify({ ts: new Date().toISOString(), runId: state.runId, ...entry }) + "\n");
+  } catch {}
+}
+
+function modelReady() {
+  loadModelEnv(ENV_PATH);
+  return missingModelVars(process.env).length === 0;
+}
+
+async function ensureBrowser(args = {}) {
+  let blocked = BLOCKED;
+  if (Array.isArray(args.blockedUrlPatterns) && args.blockedUrlPatterns.length > 0) {
+    try {
+      blocked = args.blockedUrlPatterns.map((p) => new RegExp(p));
+    } catch (err) {
+      const e = new Error(`blockedUrlPatterns 含非法正则：${String(err?.message || err)}`);
+      e.__class = "E_INVALID_INPUT";
+      throw e;
+    }
+  }
+  const launchSig = {
+    headless: args.headless !== false,
+    persistentProfile: args.persistentProfile ?? null,
+    storageStatePath: args.storageStatePath ?? null,
+    cdpEndpoint: args.cdpEndpoint ?? null,
+    viewport: args.viewport ?? null,
+  };
+  if (state.browser || state.context) {
+    const changed = Object.keys(launchSig).some(
+      (k) => launchSig[k] !== null && JSON.stringify(launchSig[k]) !== JSON.stringify(state.launch?.[k]),
+    );
+    if (changed) {
+      const e = new Error("浏览器已打开且启动参数不同（headless/storageStatePath/persistentProfile/cdpEndpoint/viewport），请先 ui_close 再重开");
+      e.__class = "E_INVALID_STATE";
+      throw e;
+    }
+    return;
+  }
+  state.launch = launchSig;
+  if (!state.runDir) ensureRun();
+  const channel = process.env.DSH_MIDSCENE_CHROME_CHANNEL || "chrome";
+  const launchOptions = { channel, headless: args.headless !== false };
+  const viewport =
+    args.viewport && args.viewport.w && args.viewport.h
+      ? { width: args.viewport.w, height: args.viewport.h }
+      : null;
+  if (viewport) launchOptions.viewport = viewport;
+  if (state.recordDir) launchOptions.recordVideo = { dir: state.recordDir };
+  try {
+    if (args.persistentProfile) {
+      state.context = await chromium.launchPersistentContext(args.persistentProfile, launchOptions);
+      state.browser = null;
+    } else if (args.cdpEndpoint) {
+      state.browser = await chromium.connectOverCDP(args.cdpEndpoint);
+      state.context = state.browser.contexts()[0] || (await state.browser.newContext());
+    } else {
+      const { viewport: launchViewport, ...browserLaunchOptions } = launchOptions;
+      state.browser = await chromium.launch(browserLaunchOptions);
+      const contextOptions = {
+        ...(args.storageStatePath ? { storageState: args.storageStatePath } : {}),
+        ...(launchViewport ? { viewport: launchViewport } : {}),
+      };
+      state.context = await state.browser.newContext(contextOptions);
+    }
+  } catch (err) {
+    const text = String(err && err.message ? err.message : err);
+    if (/distribution 'chrome' is not found|Executable doesn't exist|is not found/i.test(text)) {
+      const msg =
+        channel === "chrome"
+          ? "浏览器不可用：未找到 Google Chrome（本插件默认 channel=chrome，不自动下载 Chromium）。装 Chrome，或设置 DSH_MIDSCENE_CHROME_CHANNEL=chromium 后运行 npx playwright install chromium"
+          : "浏览器不可用：Chromium 未安装。运行 npx playwright install chromium";
+      const e = new Error(msg);
+      e.__class = "E_CHROME_MISSING";
+      throw e;
+    }
+    throw err;
+  }
+  state.blocked = blocked;
+  await state.context.route("**/*", (route) => {
+    const url = route.request().url();
+    if (state.blocked.some((re) => re.test(url))) return route.abort();
+    return route.continue();
+  });
+  state.page = state.context.pages()[0] || (await state.context.newPage());
+}
+
+async function ensureAgent() {
+  if (state.agent) return state.agent;
+  if (!modelReady()) {
+    const e = new Error("模型配置未就绪：请在 ~/.dsh/secrets/midscene-model.env 填 MIDSCENE_MODEL_BASE_URL / API_KEY / NAME");
+    e.__class = "E_MODEL_NOT_CONFIGURED";
+    throw e;
+  }
+  if (!state.page) {
+    const e = new Error("no page; call open first");
+    e.__class = "E_INVALID_STATE";
+    throw e;
+  }
+  state.agent = new PlaywrightPageAgent(state.page, {
+    reportName: `dsh-midscene-${state.runId}`,
+    forceSameTabNavigation: true,
+  });
+  return state.agent;
+}
+
+async function shot(tag, fullPage = false) {
+  state.seq += 1;
+  const file = join(state.runDir, "screenshots", `${tag}-${String(state.seq).padStart(3, "0")}.png`);
+  try {
+    await state.page.screenshot({ path: file, fullPage });
+  } catch (err) {
+    const e = new Error(`截图失败：${err?.message || err}`);
+    e.__class = "E_SCREENSHOT_FAILED";
+    throw e;
+  }
+  return file;
+}
+
+function reportPath() {
+  const dir = process.env.MIDSCENE_RUN_DIR;
+  if (!dir) return null;
+  try {
+    const rep = join(dir, "report");
+    if (!existsSync(rep)) return null;
+    const files = readdirSync(rep).filter((f) => f.endsWith(".html"));
+    if (files.length === 0) return null;
+    files.sort();
+    return join(rep, files[files.length - 1]);
+  } catch {
+    return null;
+  }
+}
+
+async function rebuildAgent() {
+  if (state.agent) {
+    try { await state.agent.destroy(); } catch {}
+  }
+  state.agent = null;
+}
+
+async function handle(cmd, args = {}) {
+  if (typeof args.workspace === "string" && args.workspace.trim()) {
+    const next = resolve(args.workspace.trim());
+    if (next !== WORKSPACE) {
+      if (state.runDir) {
+        const e = new Error(`工作区已锁定为 ${WORKSPACE}，不能切换为 ${next}；先 close 再换工作区`);
+        e.__class = "E_WORKSPACE_MISMATCH";
+        throw e;
+      }
+      WORKSPACE = next;
+    }
+  }
+  ensureRun(args.runId);
+  switch (cmd) {
+    case "status": {
+      loadModelEnv(ENV_PATH);
+      return {
+        runId: state.runId,
+        model: {
+          ready: modelReady(),
+          missing: missingModelVars(process.env),
+          name: process.env.MIDSCENE_MODEL_NAME || null,
+          family: process.env.MIDSCENE_MODEL_FAMILY || null,
+        },
+        browser: state.browser || state.context ? "running" : "stopped",
+        pageUrl: state.page ? state.page.url() : null,
+        runDir: state.runDir,
+      };
+    }
+    case "report": {
+      const dir = state.runDir;
+      let shots = [];
+      try {
+        shots = readdirSync(join(dir, "screenshots"))
+          .filter((f) => f.endsWith(".png"))
+          .sort()
+          .map((f) => join(dir, "screenshots", f));
+      } catch {}
+      return { runId: state.runId, runDir: dir, reportPath: reportPath(), screenshots: shots.slice(-40), actionsFile: state.actionsFile };
+    }
+
+    case "open": {
+      await ensureBrowser(args);
+      if (args.url) {
+        const t0 = Date.now();
+        await state.page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await state.page.waitForLoadState("networkidle").catch(() => {});
+        await state.page.waitForTimeout(800);
+        const png = await shot("open");
+        logAction({ tool: "open", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+        return { url: state.page.url(), title: await state.page.title(), screenshot: png, runId: state.runId };
+      }
+      return { url: state.page.url(), title: await state.page.title(), runId: state.runId };
+    }
+    case "act": {
+      if (!args.prompt && !args.back) {
+        const e = new Error("act 需要 prompt 或 back 至少其一");
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const agent = await ensureAgent();
+      const t0 = Date.now();
+      let summary;
+      if (args.back) summary = await agent.back();
+      else summary = await agent.act(args.prompt, {
+        deepThink: !!args.deepThink,
+        deepLocate: !!args.deepLocate,
+      });
+      const png = await shot("act");
+      logAction({ tool: "act", prompt: args.prompt || "(back)", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      return { summary, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+    }
+    case "tap": {
+      if (!args.prompt) {
+        const e = new Error("tap 需要 prompt");
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const agent = await ensureAgent();
+      const t0 = Date.now();
+      await agent.tap(args.prompt, { deepLocate: args.deepLocate !== false });
+      const png = await shot("tap");
+      logAction({ tool: "tap", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      return { summary: `已点击：${args.prompt}`, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+    }
+    case "input": {
+      if (!args.prompt || typeof args.value !== "string") {
+        const e = new Error("input 需要 prompt 与 value");
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const agent = await ensureAgent();
+      const t0 = Date.now();
+      // v1.20 的正式签名是 input(locatePrompt, { value })，两参形式是已弃用重载（会颠倒参数）
+      await agent.input(args.prompt, { value: args.value });
+      const png = await shot("input");
+      logAction({ tool: "input", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      return { summary: `已输入：${args.value.slice(0, 60)}`, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+    }
+    case "boolean": {
+      if (!args.prompt) {
+        const e = new Error("boolean 需要 prompt");
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const agent = await ensureAgent();
+      const t0 = Date.now();
+      const answer = await agent.boolean(args.prompt);
+      logAction({ tool: "boolean", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true });
+      return { answer: !!answer, runId: state.runId, reportPath: reportPath() };
+    }
+    case "ask": {
+      const agent = await ensureAgent();
+      const t0 = Date.now();
+      const answer = await agent.ask(args.prompt);
+      logAction({ tool: "ask", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true });
+      return { answer, runId: state.runId, reportPath: reportPath() };
+    }
+    case "assert": {
+      const agent = await ensureAgent();
+      const retries = Math.max(0, Number(args.retries) || 0);
+      const interval = Math.max(0, Number(args.intervalMs) || 3000);
+      const t0 = Date.now();
+      let lastErr = null;
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        try {
+          const assertion = args.assertion ?? args.prompt;
+          const errorMsg = args.errorMsg ?? args.msg ?? undefined;
+          if (!assertion) {
+            const e = new Error("assert 需要 assertion");
+            e.__class = "E_INVALID_INPUT";
+            throw e;
+          }
+          const r = await agent.assert(assertion, errorMsg, args.context ? { context: String(args.context) } : undefined);
+          const png = await shot("assert");
+          logAction({ tool: "assert", prompt: args.prompt, attempt, latencyMs: Date.now() - t0, ok: true, screenshot: png });
+          return { pass: true, message: r?.message ?? null, screenshot: png, reportPath: reportPath() };
+        } catch (err) {
+          lastErr = err;
+          if (attempt < retries) await new Promise((r) => setTimeout(r, interval));
+        }
+      }
+      const png = await shot("assert-fail");
+      logAction({ tool: "assert", prompt: args.prompt, latencyMs: Date.now() - t0, ok: false, screenshot: png, error: String(lastErr?.message || lastErr) });
+      const e = new Error(String(lastErr?.message || lastErr));
+      e.__class = "E_ASSERT_FAILED";
+      throw e;
+    }
+    case "query": {
+      const agent = await ensureAgent();
+      const t0 = Date.now();
+      let data;
+      const fn = agent.aiQuery || agent.query;
+      if (typeof fn !== "function") {
+        const e = new Error("当前 Midscene 版本不支持 query");
+        e.__class = "E_NOT_SUPPORTED";
+        throw e;
+      }
+      data = await fn.call(agent, args.demand, {
+        domIncluded: !!args.domIncluded,
+        screenshotIncluded: args.screenshotIncluded !== false,
+      });
+      const png = await shot("query");
+      logAction({ tool: "query", prompt: args.demand, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      const empty = Array.isArray(data) && data.length === 0;
+      return {
+        data,
+        screenshot: png,
+        reportPath: reportPath(),
+        ...(empty ? { warning: "模型未抽取到数据：可能页面无可抽取内容，或 demand 表述不够具体" } : {}),
+      };
+    }
+    case "tabs": {
+      if (!state.context) throw new Error("no browser; call open first");
+      const pages = state.context.pages();
+      const list = [];
+      for (let i = 0; i < pages.length; i += 1) {
+        list.push({ index: i, url: pages[i].url(), title: await pages[i].title().catch(() => "") });
+      }
+      if (args.index !== undefined && args.index !== null) {
+        const idx = Number(args.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= pages.length) {
+          const e = new Error(`index 越界：${idx}，共 ${pages.length} 个标签页`);
+          e.__class = "E_INVALID_INPUT";
+          throw e;
+        }
+        await rebuildAgent();
+        state.page = pages[idx];
+        await state.page.bringToFront();
+        return { url: state.page.url(), title: await state.page.title(), activeIndex: idx };
+      }
+      const activeIndex = state.page ? pages.indexOf(state.page) : -1;
+      return { tabs: list, activeIndex: activeIndex < 0 ? null : activeIndex };
+    }
+    case "login": {
+      const need = ["main", "ramUser", "password"].filter((k) => typeof args[k] !== "string" || !args[k].trim());
+      if (need.length) {
+        const e = new Error("缺少登录字段：" + need.join(", "));
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const loginUrl = args.loginUrl || "https://ecloud.10086.cn/op-login-static/login/ram";
+      await ensureBrowser({ headless: args.headless !== false, blockedUrlPatterns: args.blockedUrlPatterns });
+      await state.page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
+      await state.page.waitForTimeout(2500);
+      if (!state.page.url().includes("login")) {
+        const sp = args.storageStatePath ? resolve(WORKSPACE, args.storageStatePath) : null;
+        if (sp) {
+          mkdirSync(dirname(sp), { recursive: true });
+          await state.context.storageState({ path: sp });
+        }
+        return { stage: "logged_in", url: state.page.url(), storageStatePath: sp, screenshot: await shot("login") };
+      }
+      const fill = async (ph, value) => state.page.getByPlaceholder(ph, { exact: true }).first().fill(String(value));
+      await fill("主账号名", args.main);
+      await fill("RAM用户名", args.ramUser);
+      await fill("RAM用户密码", args.password);
+      await state.page.locator(".el-checkbox__inner").first().click();
+      await state.page.waitForTimeout(300);
+      await state.page.getByText("登录", { exact: true }).last().click();
+
+      // 等落地结果：离开登录页 / 验证码弹窗 / 明确拒绝 / 风控
+      const deadline = Date.now() + 25000;
+      let outcome = null;
+      let lastBody = "";
+      while (Date.now() < deadline) {
+        await state.page.waitForTimeout(500);
+        lastBody = await state.page.locator("body").innerText().catch(() => "");
+        if (lastBody.includes("安全风险")) {
+          outcome = { kind: "risk" };
+          break;
+        }
+        if (state.page.url().includes("/login/ram/modify")) {
+          outcome = { kind: "reset" };
+          break;
+        }
+        const dlg = state.page.locator(".el-dialog:visible, .el-message-box:visible").first();
+        if ((await dlg.count()) > 0 && (await dlg.locator("img").count()) > 0) {
+          outcome = { kind: "captcha", dialog: dlg };
+          break;
+        }
+        if (!state.page.url().includes("login")) {
+          outcome = { kind: "ok" };
+          break;
+        }
+        if (lastBody.includes("账号或密码") || lastBody.includes("请输入主账号名") || lastBody.includes("请输入RAM")) {
+          outcome = { kind: "reject" };
+          break;
+        }
+      }
+
+      if (!outcome) {
+        const png = await shot("login-timeout");
+        const e = new Error(`登录无响应（25s 内未离开登录页）：${lastBody.replace(/\s+/g, " ").slice(0, 120)}`);
+        e.__class = "E_LOGIN_TIMEOUT";
+        e.screenshot = png;
+        throw e;
+      }
+      if (outcome.kind === "risk") {
+        const e = new Error("登录被风控拦截（页面出现「安全风险」），请稍后再试");
+        e.__class = "E_RISK_CONTROL";
+        throw e;
+      }
+      if (outcome.kind === "reset") {
+        const e = new Error("账号要求强制修改密码，请先人工处理后再登录");
+        e.__class = "E_PASSWORD_RESET_REQUIRED";
+        throw e;
+      }
+      if (outcome.kind === "reject") {
+        const png = await shot("login-reject");
+        const e = new Error(`登录被拒：${lastBody.replace(/\s+/g, " ").slice(0, 120)}`);
+        e.__class = "E_LOGIN_REJECTED";
+        e.screenshot = png;
+        throw e;
+      }
+      if (outcome.kind === "captcha") {
+        state.seq += 1;
+        const captchaImage = join(state.runDir, "screenshots", `captcha-${String(state.seq).padStart(3, "0")}.png`);
+        await outcome.dialog.locator("img").first().screenshot({ path: captchaImage });
+        const png = await shot("login-captcha");
+        logAction({ tool: "login", stage: "captcha", pageUrl: state.page.url(), ok: true, screenshot: png, captchaImage });
+        return { stage: "captcha", captchaImage, screenshot: png, url: state.page.url(), reportPath: reportPath() };
+      }
+      const statePath = args.storageStatePath ? resolve(WORKSPACE, args.storageStatePath) : null;
+      if (statePath) {
+        mkdirSync(dirname(statePath), { recursive: true });
+        await state.context.storageState({ path: statePath });
+      }
+      const png = await shot("login");
+      logAction({ tool: "login", stage: "logged_in", pageUrl: state.page.url(), ok: true, screenshot: png });
+      return { stage: "logged_in", url: state.page.url(), storageStatePath: statePath, screenshot: png };
+    }
+
+    case "login_code": {
+      if (!state.page) {
+        const e = new Error("no page; call login first");
+        e.__class = "E_INVALID_STATE";
+        throw e;
+      }
+      const dlg = state.page.locator(".el-dialog:visible, .el-message-box:visible").first();
+      if ((await dlg.count()) === 0) {
+        const e = new Error("当前没有验证码弹窗（可能已登录或已过期）");
+        e.__class = "E_INVALID_STATE";
+        throw e;
+      }
+      await dlg.locator("input").first().fill(String(args.code ?? ""));
+      await dlg.getByText("确定", { exact: true }).first().click();
+      await state.page.waitForTimeout(6000);
+      const body = await state.page.locator("body").innerText();
+      if (body.includes("安全风险")) {
+        const e = new Error("登录被风控拦截（页面出现「安全风险」），请稍后再试");
+        e.__class = "E_RISK_CONTROL";
+        throw e;
+      }
+      if (body.includes("验证码") || body.includes("安全保护")) {
+        state.seq += 1;
+        const captchaImage = join(state.runDir, "screenshots", `captcha-${String(state.seq).padStart(3, "0")}.png`);
+        const still = state.page.locator(".el-dialog:visible, .el-message-box:visible").first();
+        if ((await still.count()) > 0) {
+          await still.locator("img").first().screenshot({ path: captchaImage }).catch(() => {});
+        }
+        const png = await shot("login-captcha-retry");
+        return { stage: "captcha", retry: true, captchaImage, screenshot: png, url: state.page.url() };
+      }
+      const statePath = args.storageStatePath ? resolve(WORKSPACE, args.storageStatePath) : null;
+      if (statePath) {
+        mkdirSync(dirname(statePath), { recursive: true });
+        await state.context.storageState({ path: statePath });
+      }
+      const png = await shot("login-code");
+      logAction({ tool: "login_code", pageUrl: state.page.url(), ok: true, screenshot: png });
+      return { stage: "logged_in", url: state.page.url(), storageStatePath: statePath, screenshot: png };
+    }
+
+    case "login_state": {
+      if (!state.context) {
+        const e = new Error("no browser; call open/login first");
+        e.__class = "E_INVALID_STATE";
+        throw e;
+      }
+      const out = args.outPath ? resolve(WORKSPACE, args.outPath) : join(WORKSPACE, "_tmp", "storage-state.json");
+      mkdirSync(dirname(out), { recursive: true });
+      await state.context.storageState({ path: out });
+      return { file: out };
+    }
+
+    case "record": {
+      if (args.stop) {
+        let video = null;
+        try {
+          if (state.page && state.page.video) {
+            const v = state.page.video();
+            if (v) video = await v.path();
+          }
+        } catch {}
+        await rebuildAgent();
+        try { if (state.context) await state.context.close(); } catch {}
+        try { if (state.browser) await state.browser.close(); } catch {}
+        state.browser = null; state.context = null; state.page = null; state.recordDir = null;
+        return { videoFile: video };
+      }
+      if (state.browser || state.context) {
+        const e = new Error("record 必须在 open 之前启动");
+        e.__class = "E_INVALID_STATE";
+        throw e;
+      }
+      const dir = args.outDir || join(state.runDir || ensureRun(), "video");
+      mkdirSync(dir, { recursive: true });
+      state.recordDir = dir;
+      return { recording: true, dir };
+    }
+
+    case "screenshot": {
+      if (!state.page) {
+        const e = new Error("no page; call open first");
+        e.__class = "E_INVALID_STATE";
+        throw e;
+      }
+      const t0 = Date.now();
+      const out = typeof args.outPath === "string" && args.outPath ? args.outPath : typeof args.path === "string" && args.path ? args.path : null;
+      const fullPage = !!args.fullPage;
+      if (out) {
+        const file = resolve(WORKSPACE, out);
+        mkdirSync(dirname(file), { recursive: true });
+        await state.page.screenshot({ path: file, fullPage });
+        logAction({ tool: "screenshot", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: file });
+        return { file };
+      }
+      const png = await shot("shot", fullPage);
+      logAction({ tool: "screenshot", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      return { file: png };
+    }
+    case "close": {
+      const runId = state.runId;
+      try { if (state.agent) await state.agent.destroy(); } catch {}
+      try { if (state.context) await state.context.close(); } catch {}
+      try { if (state.browser) await state.browser.close(); } catch {}
+      state.agent = null; state.browser = null; state.context = null; state.page = null; state.recordDir = null;
+      return { closed: true, runId };
+    }
+    default: {
+      const e = new Error(`unknown cmd: ${cmd}`);
+      e.__class = "E_UNKNOWN_CMD";
+      throw e;
+    }
+  }
+}
+
+let pending = 0;
+const rl = createInterface({ input: process.stdin });
+
+async function handleLine(s) {
+  let req;
+  try {
+    req = JSON.parse(s);
+  } catch {
+    process.stdout.write(
+      JSON.stringify({ id: null, ok: false, error: { class: "E_BAD_JSON", message: "invalid JSON line" } }) + "\n",
+    );
+    return;
+  }
+  try {
+    const result = await handle(req.cmd, req.args || {});
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result }) + "\n");
+  } catch (err) {
+    let cls = err.__class || err.name || "Error";
+    let msg = String(err.message || err).slice(0, 600);
+    if (/planning cycle limit/i.test(msg)) {
+      cls = "E_ACT_STUCK";
+      msg += " | 提示：目标可能是灰置/不可交互元素，或提示词无法落到可操作元素；建议改用 ui_query/ui_screenshot 取证，或直接 ui_open 深链接。";
+    }
+    process.stdout.write(
+      JSON.stringify({
+        id: req.id,
+        ok: false,
+        error: { class: cls, message: msg },
+      }) + "\n",
+    );
+  }
+}
+
+let chain = Promise.resolve();
+rl.on("line", (line) => {
+  const s = line.trim();
+  if (!s) return;
+  pending += 1;
+  chain = chain.then(() => handleLine(s)).finally(() => {
+    pending -= 1;
+  });
+});
+
+async function shutdown() {
+  try {
+    if (state.browser) await state.browser.close();
+  } catch {}
+  process.exit(0);
+}
+for (const sig of ["SIGTERM", "SIGBREAK", "SIGINT"]) {
+  process.on(sig, () => { shutdown().catch(() => process.exit(0)); });
+}
+
+rl.on("close", () => {
+  const waitIdle = () => (pending > 0 ? setTimeout(waitIdle, 20) : shutdown());
+  waitIdle();
+});

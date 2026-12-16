@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Midscene UI automation",
+    "description": "Drive and assert the browser with natural language (Playwright + Midscene), plus allowlisted shell commands and read-only HTTP checks.",
+    "detail": "Exposes 17 UI tools (ui_open / ui_act / ui_tap / ui_input / ui_boolean / ui_assert / ui_query / ui_screenshot / ui_tabs / ui_switch_tab / ui_record / ui_login / ui_login_code / ui_login_state / ui_status / ui_report / ui_close) plus exec_ps / exec_http. Model credentials are injected into the runner child process from ~/.dsh/secrets/midscene-model.env only. Screenshots and DOM text are sent to the configured model endpoint; use ui_open({blockedUrlPatterns})/tools.guard red lines to keep sensitive pages out."
+  }
+}

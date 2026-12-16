@@ -1,0 +1,166 @@
+# dsh-midscene
+
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![node](https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24-brightgreen)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.2-blueviolet)
+
+把 [Midscene.js](https://midscenejs.com) 封装成 DeepSeek Harness 的本地插件：用自然语言让 agent「看屏、点、输、断言、取数」，并把每一步的截图、报告、动作日志留在本地，便于复核。
+
+它不是另一个浏览器自动化框架——浏览器与模型都由你自己提供：插件只负责把 Midscene 接到 DSH 的工具面上，外加命令白名单与接口白名单两道安全闸。
+
+## 特性
+
+- **自然语言操作**：`ui_act`、`ui_assert`、`ui_query` 直接吃中文指令，不需要写选择器。
+- **语义 + 确定性**：`ui_act` 跑复杂流程，`ui_assert` 判真假，`ui_query` 取结构化字段，`ui_tabs` 带下标直接切页。
+- **证据优先**：每次调用返回 `runId`、截图路径、报告路径；完整动作落 `_tmp/midscene_run/<runId>/actions.jsonl`。
+- **安全闸**：`exec_ps` 只放行项目脚本与只读命令；`exec_http` 只发 GET/HEAD 且限两个域名；`ui_open` 默认拦截金额类路径。
+- **密钥隔离**：模型配置从 `~/.dsh/secrets/midscene-model.env` 读，只注入 runner 子进程，不写宿主环境。
+- **零运行时依赖**：DSH 侧不依赖任何 npm 包；`@midscene/web` 与 Playwright 只在 runner 目录按需安装。
+
+## 安装
+
+前置：Node 22.19+（或 24+）、本机 Google Chrome、一个支持视觉的模型 key。
+
+```bash
+# 1) 装 runner 依赖（@midscene/web + Playwright），顺带检查 Chrome
+node scripts/setup.mjs            # 只想检查不安装：node scripts/setup.mjs --check
+
+# 2) 写模型配置（见下一节）
+
+# 3) 在 DSH 会话里安装插件
+plugin_manager install_bundle <本目录绝对路径>
+```
+
+插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 19 个工具（17 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
+
+> `workspace` 解析顺序：会话 header 的 `cwd` → `ctx.workingDirectory.get(session)` → 配置里的 `workspace` → 宿主 cwd；证据默认落 `<workspace>/_tmp/midscene_run/<runId>/`。
+
+> 没装 Chrome 时 `ui_open` 会报 `E_CHROME_MISSING`：装 Google Chrome，或设置 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` 后执行 `npx playwright install chromium`。
+
+## 本地验证（CI 等价 + 集成测试）
+
+```bash
+npm run ci                # 与 GitHub Actions 同款检查：语法 + 单测 + 清单 + workflow 静态检查
+npm run test:integration  # 真开浏览器跑两步：本地静态页（离线可用）+ example.com（需联网）
+```
+
+- `npm run ci` 逐项输出 PASS/FAIL，全绿退出码 0；装了 `actionlint` 时额外校验 workflow 语法（没装则跳过并提示）。
+- 集成测试要求：`~/.dsh/secrets/midscene-model.env` 已配置、本机 Chrome（或 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` + `npx playwright install chromium`）。每次跑消耗少量模型调用，结果落 `_analysis/midscene/itest/itest-<时间戳>.json`。
+- GitHub Actions 只有仓库有远端后才会真正执行；本地这组命令覆盖了它的全部检查项，并额外跑一个真浏览器集成场景（CI 的 integration job 未配 secrets 时自动跳过）。
+
+## 配置模型
+
+写 `~/.dsh/secrets/midscene-model.env`（不要提交、不要放进工作区）：
+
+```bash
+MIDSCENE_MODEL_BASE_URL=https://moma.cmecloud.cn/v1
+MIDSCENE_MODEL_API_KEY=sk-xxxx
+MIDSCENE_MODEL_NAME=deepseek-v4.1-flash-1017
+MIDSCENE_MODEL_FAMILY=deepseek
+# 可选
+# MIDSCENE_MODEL_TIMEOUT=100000
+# MIDSCENE_MODEL_REASONING_ENABLED=false
+```
+
+`MIDSCENE_MODEL_FAMILY` 必须是与模型匹配的多模态 family（如 `deepseek`、`qwen3`、`glm-v`、`doubao-seed`）；配置错误会得到明确报错而不是静默降级。
+
+## 工具面
+
+| 工具 | 作用 | 关键参数 |
+| --- | --- | --- |
+| `ui_open` | 启动/接管浏览器并可选导航 | `url`、`headless`、`storageStatePath`、`persistentProfile`、`cdpEndpoint`、`viewport` |
+| `ui_act` | 自然语言动作 | `prompt`、`deepThink`、`back`、`timeoutMs`（5–100s） |
+| `ui_tap` | 即时点击（不规划，比 act 快） | `prompt`、`deepLocate` |
+| `ui_input` | 即时输入文本 | `prompt`（目标输入框）、`value` |
+| `ui_boolean` | 判定是/否，返回 true/false | `prompt` |
+| `ui_assert` | 断言页面满足描述，失败附截图 | `assertion`、`retries` |
+| `ui_query` | 按字段抽取结构化数据 | `demand`、`domIncluded` |
+| `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId | — |
+| `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径 | — |
+| `ui_screenshot` | 截图到指定目录 | `outPath`、`fullPage` |
+| `ui_tabs` | 列出标签页；传下标则切换 | `index` |
+| `ui_switch_tab` | 切到指定标签页并作为后续操作页 | `index` |
+| `ui_record` | 录屏开关（open 前 start） | `start` / `stop`、`outDir` |
+| `ui_login` | 登录移动云 RAM 账号（默认读凭据文件），返回 `stage=captcha` + 验证码图 | `main`、`ramUser`、`password`、`storageStatePath`、`headless` |
+| `ui_login_code` | 提交验证码答案；失败返回新验证码图 | `code`、`storageStatePath` |
+| `ui_login_state` | 导出登录态 JSON，供 `ui_open({storageStatePath})` 免登录复用 | `outPath` |
+| `ui_close` | 关闭浏览器与 runner（未打开时返回 `E_INVALID_STATE`）；`data` 为 `{closed:true,runId}` | — |
+| `exec_ps` | 白名单命令 | `command`、`timeoutMs` |
+| `exec_http` | 只读接口核对；`data.requestMethod` 为最终请求方法（含 302 后） | `url`、`method`（默认 GET）、`headers` |
+
+所有工具返回统一壳：`{ ok, runId, durationMs, summary, screenshot?, reportPath?, error?, data }`。失败不抛异常，渲染时自动追加 `error: <class>: <message>` 行；`error.class` 取值如 `E_INVALID_STATE`、`E_INVALID_INPUT`、`E_BLOCKED_COMMAND`、`E_BLOCKED_URL`、`E_MODEL_NOT_CONFIGURED`、`E_ACT_STUCK`（act 跑满 20 轮规划仍未落地，目标多为灰置/不可交互项）；登录链路另见 `E_RISK_CONTROL`、`E_LOGIN_REJECTED`、`E_LOGIN_TIMEOUT`、`E_PASSWORD_RESET_REQUIRED`。
+
+## 配置项
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `envFile` | `~/.dsh/secrets/midscene-model.env` | 模型配置来源；也可配 `env()` 引用 |
+| `credFile` | `~/.dsh/secrets/ecloud-ram-<account>.txt` | `ui_login` 默认凭据来源；也可在工具参数里直接传 |
+| `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验：非 http(s) 或命中即拒绝，浏览器不会触达页面 |
+| `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
+| `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
+
+## 架构
+
+```
+DSH 宿主进程
+ └─ index.js（Host-only 插件，零依赖）
+     ├─ 15 个工具（13 UI + 2 执行）
+     └─ RunnerBridge（stdio JSON Lines，串行，单 runner）
+          └─ runner/bridge.mjs（子进程，cwd=会话工作区，经 DSH_MIDSCENE_WORKSPACE 传入）
+               ├─ @midscene/web 的 PlaywrightPageAgent
+               ├─ 自管 Chrome / connectOverCDP / storageState
+               └─ 证据：_analysis/midscene/<runId>/{Screenshots,Report}
+```
+
+- 子进程环境只带从 `envFile` 读到的 `MIDSCENE_MODEL_*`，宿主环境保持干净。
+- 一个插件进程只跑一个 runner；`open` 建会话，`close` 销毁，跨调用 `runId` 不变，避免误接错页面。
+- `ui_act` 的 `timeoutMs` 收敛到 5–100s，未传取配置；`ui_close` 未打开会话时返回 `E_INVALID_STATE`。
+
+## 安全模型
+
+细节见 [SECURITY.md](SECURITY.md)：命令白名单、接口白名单、金额页拦截、密钥隔离、动作日志。红线在宿主侧由 `ctx.tools.guard` 执行（`ui_open`/`ui_login` 的 URL 仅 http(s)、不命中红线），浏览器与 runner 都不会触达被拒地址；runner 内的同名校验作为第二道防线保留。
+
+## 开发
+
+```bash
+node --check index.js
+node --check lib/policy.mjs
+node --check runner/lib/env.mjs
+node --check runner/bridge.mjs
+node --test "tests/*.test.mjs"
+```
+
+- `npm test` 与最后一条等价；CI 在 Ubuntu/Windows × Node 22.19/24 上跑同样检查。
+- 跑 golden 需要先 `npm install`（拉 `@midscene/web`、Playwright 与 Chromium）。
+- 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+- 不装 DSH 也能用：`node scripts/midscene-cli.mjs <open|act|assert|ask|shot|tabs|record|login|login-code|status|report|close>`，把 runner 当常驻子进程，单次会话内可连续下命令（`--url/--prompt/--out/--code` 等参数）；底层协议与文档见 [runner/README.md](runner/README.md)。
+
+## 目录结构
+
+```
+.
+├─ index.js              # DSH 工具注册 + RunnerBridge
+├─ lib/policy.mjs        # 纯函数安全闸（可单测）
+├─ runner/               # 子进程：bridge.mjs、env.mjs、golden.mjs
+├─ pipelines/            # 流水线模板（evidence / triage / eval）
+├─ locale/               # 中英文显示名与描述
+├─ assets/icon.svg       # 插件图标
+├─ tests/                # node:test 单测
+└─ .github/workflows/    # CI
+```
+
+## 已知限制
+
+- 只支持 Playwright 浏览器（Chrome/Chromium），不支持系统级桌面操作。
+- 浏览器默认用本机 Google Chrome（`channel=chrome`），不自动下载 Chromium；无 Chrome 时设 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` 并 `npx playwright install chromium`（约 150MB，离线预置 `PW_BROWSERS_PATH`）。
+- 模型必须支持视觉；纯文本模型会报 `E_MODEL_NOT_CONFIGURED`。
+- `ui_act` 尚无取消协议：调用超时后桥内可能仍执行完该步（结果不回传），以截图/报告为准。
+- `exec_ps` 白名单只放行项目脚本与只读命令（`node scripts/*`、`git` 只读子命令、`rg`、`where`、`pytest`），`Get-Process`/`powershell -Command` 一类会被 `E_BLOCKED_COMMAND` 拒绝——需要进程快照时用宿主自带的 `pwsh` 工具。
+- `ui_query` 由模型抽取，页面无内容或 `demand` 含糊时可能返回空数组；此时 `data.warning` 会提示，不要当成"页面确实没有数据"。
+- 文件上传（`upload`）尚未实现：桥内无对应命令，需要上传时先 `ui_act` 模拟点击"选择文件"（系统文件框无法自动化），或在项目脚本里用 Playwright 直接 `setInputFiles`。
+- `ui_tap` / `ui_input` / `ui_boolean` 是即时操作，不做多步规划；连续多步仍用 `ui_act`。
+
+## 许可证
+
+[MIT](LICENSE)

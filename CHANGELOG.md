@@ -1,0 +1,56 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.2.0] - 2026-12-15
+
+首个「可交付内网分发」版本：在 0.1.0 之上补齐确定性操作工具、分发元数据与合规声明。
+
+### Added
+
+- 4 个即时操作工具：`ui_tap`（直接点击）、`ui_input`（直接输入）、`ui_boolean`（是/否判定）、`ui_switch_tab`（切标签页并接管后续操作）；工具面从 13 个 UI 工具增至 17 个，合计 19 个工具。
+- `NOTICE`（Playwright Apache-2.0 等第三方归属）、`SECURITY.md` 增加「数据外发」说明、`author` 字段。
+
+### Fixed
+
+- `ui_input` 调用的 `agent.input()` 签名：v1.20 正式形式是 `input(locatePrompt, { value })`，两参旧重载会颠倒参数导致输入落空。
+
+## [Unreleased]
+
+### Added
+
+- `tests/` 单测（策略闸、工具面、env 解析），接入 GitHub Actions。
+- 安全闸抽到 `lib/policy.mjs`，`index.js` 只做 I/O。
+- 3 个登录工具：`ui_login`（填三框 → 真实点击协议 → 点登录 → 四态判定）、`ui_login_code`（验证码重试）、`ui_login_state`（导出 storageState 免登录复用）。
+- `ui_status`（会话/模型/浏览器状态）与 `ui_report`（HTML 报告、截图清单、actions.jsonl 路径）；UI 工具共 13 个。
+- CLI 备用入口 `scripts/midscene-cli.mjs`（12 子命令，复用同一 runner，JSONL 协议）。
+- 文档与技能：`ARCHITECTURE.md`（三层结构/runId/安全/失败模型）、用户级技能 `~/.dsh/skills/midscene-ui/SKILL.md`（四档用法）。
+- 框架适配（P1）：工作区改由会话上下文驱动（`ctx.workingDirectory` → `DSH_MIDSCENE_WORKSPACE`，runner 首次命令锁定，变更报 `E_WORKSPACE_MISMATCH`）；`ui_open` 增加 `guidance` 系统提示片段（`TOOL_COMPUTER_USE` 槽位）；只读红线迁到宿主侧 `ctx.tools.guard`（非 http(s)、命中红线在触达浏览器前拒绝），新增 `blockedUrlReason` 与 8 条单测。
+- 开放分发整改（B1–B4）：新增 `scripts/setup.mjs`（runner 依赖安装 + Chrome 探测，`--check` 只查）与 `E_RUNNER_DEPS_MISSING` 预检；`cordis.patch.yml` 移除全部本机绝对路径；`runnerPath` 改由插件自身目录推导；`workspace` 解析优先会话 header `cwd`；Chrome 缺失映射 `E_CHROME_MISSING`；`npm run setup` 入口；`tests/packaging.test.mjs`。
+- 本地 CI 等价脚本 `scripts/ci.mjs`（`npm run ci`：语法 + 单测 + 清单 + workflow 静态检查，可选 actionlint）与集成测试 `scripts/integration.mjs`（`npm run test:integration`：本地静态页 + example.com，结果落 `_analysis/midscene/itest/`）。
+- GitHub Actions 增加 `integration` job：配置 `MIDSCENE_MODEL_*` secrets 时在 ubuntu 上跑本地静态页场景（`chromium` channel），未配置则跳过。
+### Fixed
+
+- 重载后证据目录落到 profile 目录：`workspaceOf` 优先读会话 header `cwd`（`ctx.workingDirectory.get` 在未注册 projection 时返回宿主默认目录）。
+
+- 每轮评审 P1/P2 修复：子进程 stdin 监听 `error`（P1-1）、`stop()` 拒绝全部在途调用并优雅退出（P1-2/P2-5）、`blockedUrlPatterns` 启动前预校验（P2-1）、`status` 在 `persistentProfile` 下正确报 `running`（P2-2）。
+- runner 收到 SIGTERM/SIGBREAK/SIGINT 时关闭浏览器，避免 Chrome 孤儿进程。
+
+- `ui_act.timeoutMs` 真正生效（host 侧 5–100s）；`exec_http` 重定向前释放响应体；`ui_open` 参数变化时报 `E_INVALID_STATE` 不再静默忽略；`ui_open` 首帧截图空白（goto 后等 networkidle + 800ms）。
+- `ui_close` 现在会真正关闭浏览器/runner（未打开返回 `E_INVALID_STATE`）；`ui_act.timeoutMs` 收敛 5–100s 并透传；`exec_http` 去掉 body-cancel 表达、`data.requestMethod` 反映 302 后方法；删除 `ui_act` 重复定义；`apply()` 形参改名避免与工具配置同名。
+- `exec_http` 的 `method` 改为可选（默认 GET），`data.requestMethod` 返回最终请求方法（303 后降为 GET；不再依赖 Node fetch 不存在的 `resp.request()`）。
+- `ui_close` 在 `chromium.launch()` 路径上同样关闭 browser（修 5 个残留 headless chrome）；未 open 时 `ui_act` / `ui_screenshot` 抛 `E_INVALID_STATE` 而不是裸 `Error`。
+- 每条命令重建的报告文件增长到 128MB 且堆在 `_analysis/`：`MIDSCENE_RUN_DIR` 改指向 `_tmp/midscene_run/<runId>/midscene/`，报告、日志、缓存全部随 run 回收（单条失败命令约 24.5MB）。
+- 失败无原因：`textRenderer` 统一在渲染尾部追加 `error: <class>: <message>` 行；`ui_act` 失败 summary 带原始异常前 160 字。
+- `act` 点灰置项时跑满 20 轮规划周期才报错：桥把该错误归类为 `E_ACT_STUCK` 并附“目标可能是灰置/不可交互元素”的提示。
+
+## [0.1.0] - 2026-12-15
+
+### Added
+
+- 11 个 UI 工具：`ui_open`、`ui_act`、`ui_assert`、`ui_query`、`ui_screenshot`、`ui_tabs`、`ui_record`、`ui_login`、`ui_login_code`、`ui_login_state`、`ui_close`。
+- 2 个执行工具：`exec_ps`（命令白名单）、`exec_http`（GET/HEAD + 主机白名单）。
+- 桥接层 `runner/bridge.mjs`（stdio JSON Lines），模型配置走 `~/.dsh/secrets/midscene-model.env`，不污染宿主环境。
+- 金额类 URL 拦截（`/order`、`/pay`、`/refund`、`/billing/export`）。
+- 每次调用落 `actions.jsonl`、截图与报告路径，便于复核。
+- `ui_act`/`ui_assert` 按单次会话使用 runner，严格区分 `runId`，防止跨会话误用。

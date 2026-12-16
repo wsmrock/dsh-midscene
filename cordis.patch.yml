@@ -1,0 +1,21 @@
+# dsh-midscene 组合包补丁：把 Midscene UI 自动化工具插件行插入 profile。
+# 本补丁按 id 覆盖；用户可在自己 profile 的 cordis.patch.yml 里覆盖本行的整个 config。
+#
+# 说明：
+#   workspace / runnerPath / envFile 一律不写进补丁：workspace 取会话工作目录，
+#   runnerPath 由插件自身目录推导，envFile 默认 ~/.dsh/secrets/midscene-model.env。
+#   blockedUrlPatterns 为下单/支付类页面硬闸，命中即 abort 请求，防止探索测试误触交易。
+#   allowedHttpHosts 为 exec_http 的只读域名白名单（按部署改）。
+- insert:
+    - id: midscene
+      name: 'dsh-midscene'
+      config:
+        blockedUrlPatterns:
+          - '/order'
+          - '/pay'
+          - '/refund'
+          - '/billing/export'
+        allowedHttpHosts:
+          - 'ecloud.10086.cn'
+          - 'moma.cmecloud.cn'
+        enableExecDb: false

@@ -1,0 +1,28 @@
+{
+  "comment": "确定性回归场景：不调模型。steps 支持 goto / wait / waitForText / expectVisible / expectPlaceholder / expectSelectorCount / fill / click / screenshot。",
+  "scenarios": [
+    {
+      "name": "ecloud-登录页-占位符齐全",
+      "url": "https://ecloud.10086.cn/op-login-static/login/ram",
+      "consoleClean": false,
+      "steps": [
+        { "op": "goto" },
+        { "op": "wait", "ms": 2000 },
+        { "op": "expectPlaceholder", "placeholder": "主账号名" },
+        { "op": "expectPlaceholder", "placeholder": "RAM用户名" },
+        { "op": "expectPlaceholder", "placeholder": "RAM用户密码" },
+        { "op": "expectVisible", "text": "RAM用户登录" }
+      ]
+    },
+    {
+      "name": "ecloud-首页-可访问",
+      "url": "https://ecloud.10086.cn/",
+      "consoleClean": false,
+      "steps": [
+        { "op": "goto" },
+        { "op": "wait", "ms": 1500 },
+        { "op": "expectSelectorCount", "selector": "a", "min": 10 }
+      ]
+    }
+  ]
+}
