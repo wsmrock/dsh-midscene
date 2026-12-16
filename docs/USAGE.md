@@ -1,0 +1,96 @@
+# Usage
+
+面向“按目标跑一轮”的用法说明。工具与参数速查见 README「工具面」，本文只讲组合与踩坑。
+
+## 1. 安装与首次配置
+
+```bash
+# 1) 安装依赖（一次性，约 200MB：Playwright + Midscene）
+node plugins/dsh-midscene/scripts/setup.mjs
+
+# 2) 写模型配置（不要进 git）
+#   ~/.dsh/secrets/midscene-model.env
+MIDSCENE_MODEL_BASE_URL=https://<your-endpoint>/v1
+MIDSCENE_MODEL_API_KEY=<key>
+MIDSCENE_MODEL_NAME=<vision model>
+MIDSCENE_MODEL_FAMILY=<family>
+
+# 3) 校模型
+node plugins/dsh-midscene/runner/model-verify.mjs
+```
+
+`ui_status` 的 `model.ready` 为 true 即可开始。模型必须支持视觉；纯文本模型直接报 `E_MODEL_NOT_CONFIGURED`。
+
+## 2. 四条典型工作流
+
+### 2.1 只读页面探索（取证）
+
+```
+ui_open { url }
+ui_query { demand: "提取左侧导航的每一项名称与是否置灰" }
+ui_screenshot { outPath: "issues/<slug>/logs/nav.png" }
+ui_report {}          # 拿 actions.jsonl 与 HTML 报告路径
+ui_close {}
+```
+
+纪律：先 `ui_open` 到深链接；滚动在内的容器里用 `ui_screenshot` 指定元素截图；`ui_query` 返回空数组时看 `data.warning`，不要当成“页面确实没有”。
+
+### 2.2 登录并复用会话
+
+```
+ui_login { storageStatePath: "_tmp/storage-state.json" }   # 返回 stage=captcha + 验证码图
+# 读图得出算术答案后：
+ui_login_code { code: "14", storageStatePath: "_tmp/storage-state.json" }
+ui_open { url, storageStatePath: "_tmp/storage-state.json" }
+```
+
+- 验证码是算术题，答案是两位以内整数；连续答错会触发风控（`E_RISK_CONTROL`）。
+- 需要人工看屏幕时用 `ui_open { headless: false }`，配 `ui_record { start: true }` 录有头操作。
+
+### 2.3 断言回归
+
+```
+ui_open { url }
+ui_assert { assertion: "页面标题是「模型广场」", retries: 2 }
+```
+
+`ui_assert` 失败会附截图并返回 `error.class=E_ASSERT_FAILED`。对灰置/禁用项不要用 `ui_act` 硬点（会跑满规划轮次后 `E_ACT_STUCK`），改用 `exec_ps` 跑 DOM 探针取 `disabled/title/aria-label`。
+
+### 2.4 录屏取证
+
+```
+ui_record { start: true, outDir: "_tmp/rec" }
+ui_open { url, headless: false }
+ui_act { prompt: "点击「登录」" }
+ui_record { stop: true }   # 返回 videoFile
+```
+
+`ui_record` 必须在 `ui_open` 之前 `start`；`stop` 会顺带关闭浏览器。
+
+## 3. Pipelines（`pipelines/`）
+
+| 模块 | 作用 | 入口 |
+| --- | --- | --- |
+| `triage.mjs` | 把一轮 UI 失败/异常归成候选问题 | `runTriage({ runDir })` |
+| `eval.mjs` | 对候选做可复现性评分（命中轮数/波动） | `runEval({ candidates })` |
+| `evidence.mjs` | 汇总截图、actions、报告为证据包 | `runEvidence({ runDir, outDir })` |
+| `golden/` | 本地回归黄金场景（离线页面） | `scripts/integration.mjs --mode local` |
+
+pipeline 依赖 runDir（`_tmp/midscene_run/<runId>`），不要跨 run 拼接。
+
+## 4. 证据与日志
+
+- `_tmp/midscene_run/<runId>/screenshots/`：每步截图，文件名带 `shotSeq`。
+- `_tmp/midscene_run/<runId>/actions.jsonl`：每步一行，含 `seq`（连续）、`tool`、`ok`、`latencyMs`、`screenshot`。
+- `_tmp/midscene_run/<runId>/midscene/report/playwright-*.html`：Midscene 原生报告（体积可达数十 MB，归档前瘦身）。
+
+## 5. 故障排查
+
+| 现象 | 原因 | 处置 |
+| --- | --- | --- |
+| `E_RUNNER_DEPS_MISSING` | 未跑 setup 或 `runner/node_modules` 丢失 | `node plugins/dsh-midscene/scripts/setup.mjs` |
+| `E_MODEL_NOT_CONFIGURED` | env 文件缺失/字段不全 | `runner/model-verify.mjs` 看缺哪项 |
+| `E_BLOCKED_URL` | 命中 `blockedUrlPatterns`（下单/支付/退款/账单导出） | 属红线设计，不要绕过 |
+| `E_ACT_STUCK` | 目标灰置或不可交互，act 规划 20 轮仍未落地 | 改 `exec_ps` 探 DOM，或 `ui_tap` 精确点击 |
+| `E_INVALID_STATE` | 浏览器已开再改启动参数、或未 open 就操作 | 先 `ui_close` 再 `ui_open` |
+| `E_WORKSPACE_MISMATCH` | runner 已绑定工作区后又切换 | 重启插件或先 `ui_close` |

@@ -1,0 +1,1 @@
+![Browser window with a pointer clicking a button and a green check badge, standing for natural-language UI automation](preview.svg)

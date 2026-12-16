@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Midscene UI 自动化",
-    "description": "用自然语言看屏、操作与断言浏览器（Playwright + Midscene），并执行白名单命令与只读接口核对。",
-    "detail": "提供 17 个 UI 工具（ui_open / ui_act / ui_tap / ui_input / ui_boolean / ui_assert / ui_query / ui_screenshot / ui_tabs / ui_switch_tab / ui_record / ui_login / ui_login_code / ui_login_state / ui_status / ui_report / ui_close）与 exec_ps / exec_http 两个执行工具。模型密钥只从 ~/.dsh/secrets/midscene-model.env 注入 runner 子进程，不写宿主环境。注意：截图与页面文字会发送到所配置的模型服务，敏感页面请靠工具闸拦截。"
+    "description": "用自然语言看屏、操作与断言浏览器（Playwright + Midscene）。先 ui_open 打开页面，再点击/输入/断言/抽取；证据截图与 HTML 报告落 _tmp/midscene_run/<runId>/。页面截图与 DOM 文字会发送到所配置的模型服务。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

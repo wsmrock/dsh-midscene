@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.2] - 2026-12-15
+
+### Changed
+
+- `meta.detail` 修正为真实文件路径（`docs/DETAIL.md` / `docs/DETAIL.zh.md`），此前写的是散文，插件详情区块会把它当文件名而报错。
+- `locale` 的 `meta.description` 收敛为「能力 + 用法 + 数据外发」三句，长文移入 DETAIL。
+- npm 包 `files` 字段改为精确白名单：排除 `runner/node_modules`（`npm pack` 从 12,851 文件/36MB 降到 200 文件以内）。
+
+### Added
+
+- `docs/DETAIL.md`、`docs/DETAIL.zh.md`：详情页正文（严格单行图片，符合 DSH 详情文档规范）。
+- `docs/preview.svg`：640×300 无文字预览图。
+- `docs/USAGE.md`、`docs/USAGE.en.md`：安装、四条工作流、pipelines、证据目录、故障排查。
+- `docs/VALIDATION.md`：按版本记录验证环境与场景。
+- `README.en.md`：英文入口。
+
 ## [0.2.1] - 2026-12-15
 
 ### Added

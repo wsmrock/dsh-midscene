@@ -1,0 +1,39 @@
+# Validation
+
+本文件记录每个发布版本实际验证过的环境与场景。只写跑过并看到结果的内容。
+
+## v0.2.2（2026-12-15）
+
+| 项 | 值 |
+| --- | --- |
+| DSH | 0.3.0-rc.2（profile `desktop`，Windows 11） |
+| Node | v24.16.0 |
+| @midscene/web | 1.20.1 |
+| Playwright | 1.55.0（`channel=chrome`，本机 Chrome 159.0.8154.59） |
+| 模型 | deepseek-v4.1-flash-1017（MoMA 兼容端点，`MIDSCENE_MODEL_FAMILY=deepseek`） |
+
+验证场景：
+
+| 场景 | 结果 |
+| --- | --- |
+| `node --test "tests/*.test.mjs"` | 35/35 通过 |
+| `node scripts/ci.mjs` | 7/7 通过（含静态检查、工具面、集成自检） |
+| `node scripts/integration.mjs --mode local` | PASS（actions.jsonl `seq` 1..9 连续） |
+| `node scripts/integration.mjs --mode example` | PASS（`headless` 场景，5–8s） |
+| 控制台真实站点只读探索（MoMA 模型广场/排行榜/模型日志、费用中心） | 通过；见 `_analysis/midscene/evidence-m4/` |
+| 登录链路 `ui_login` → `ui_login_code` → `ui_open(storageStatePath)` | 通过（验证码一次命中，state 4.4KB、13 cookies） |
+| 插件详情页元数据 | `meta.detail` → `docs/DETAIL.md` / `docs/DETAIL.zh.md`，文件与图片存在；渲染效果未在 GUI 复核（见下） |
+| `npm pack --dry-run` | 文件数、体积见 `_analysis/…`；目标 < 200 文件 / < 5MB |
+
+未复核项（诚实记录）：
+
+- Plugin Manager 详情页的**渲染效果**（图片加载、暗色主题、390px 宽度）未在浏览器里逐项检查，仅验证了路径与文件存在。
+- GitHub Actions 在 v0.2.2 提交上的运行结果以提交后 `gh run list` 为准。
+
+## v0.2.1（2026-12-15）
+
+单测 35/35、CI 7/7、集成 local PASS、kill switch 注册行为（禁用时 0 个 `ui_*`、保留 2 个 `exec_*`）。
+
+## v0.2.0（2026-12-15）
+
+单测 33/33、CI 7/7、集成 local/example 两场景 PASS；GitHub Actions 4/4。首个公开可安装版本。

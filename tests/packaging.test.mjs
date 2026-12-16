@@ -18,9 +18,13 @@ test("runner 默认路径取自插件目录而不是工作区布局", () => {
   assert.equal(DEFAULT_RUNNER_PATH, join(PLUGIN_ROOT, "runner", "bridge.mjs"));
 });
 
-test("npm 打包白名单包含 runner / pipelines / scripts", () => {
+test("npm 打包白名单精确覆盖运行文件且不含依赖目录", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  for (const dir of ["runner", "pipelines", "scripts"]) {
+  for (const dir of ["pipelines", "scripts", "lib", "docs", "locale", "assets"]) {
     assert.ok(pkg.files.includes(dir), `files 缺少 ${dir}`);
   }
+  for (const file of ["index.js", "cordis.patch.yml", "runner/bridge.mjs", "runner/model-verify.mjs", "runner/package.json", "README.md", "README.en.md", "LICENSE", "NOTICE"]) {
+    assert.ok(pkg.files.includes(file), `files 缺少 ${file}`);
+  }
+  assert.ok(!pkg.files.some((f) => String(f).includes("node_modules")), "files 不应包含 node_modules");
 });

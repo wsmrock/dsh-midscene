@@ -53,9 +53,10 @@ for (const file of SYNTAX_FILES) {
   const problems = [];
   if (!pkg.dsh?.bundle?.patch) problems.push('缺少 dsh.bundle.patch');
   if (!pkg.exports?.['./cordis.patch.yml']) problems.push('缺少 cordis.patch.yml 导出');
-  if (!pkg.files?.includes('runner') || !pkg.files?.includes('pipelines') || !pkg.files?.includes('scripts')) {
-    problems.push('files 白名单缺 runner/pipelines/scripts');
-  }
+  const required = ['index.js', 'cordis.patch.yml', 'runner/bridge.mjs', 'runner/model-verify.mjs', 'runner/package.json', 'pipelines', 'scripts', 'lib', 'docs', 'locale', 'assets', 'README.md', 'README.en.md'];
+  const missing = required.filter((entry) => !pkg.files?.includes(entry));
+  if (missing.length > 0) problems.push(`files 白名单缺少 ${missing.join(',')}`);
+  if ((pkg.files ?? []).some((entry) => String(entry).includes('node_modules'))) problems.push('files 不应包含 node_modules');
   results.push({ name: 'package manifest', ok: problems.length === 0, ms: 0, detail: problems.join('；') });
 }
 
