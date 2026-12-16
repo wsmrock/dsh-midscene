@@ -98,6 +98,24 @@ window.__ModuleLoader__.load({
 
     async function remoteModelList(ctx, providerId) {
       if (!providerId) return null;
+      // 首选 Host 的模型目录（设置页/模型选择器同源），按 provider 分组取。
+      try {
+        const catalog = await ctx.remote.models.catalog();
+        if (catalog && catalog.ok && catalog.value && Array.isArray(catalog.value.groups)) {
+          const groups = catalog.value.groups;
+          const group = groups.find((g) => g.id === providerId)
+            || groups.find((g) => String(g.id).includes(providerId));
+          if (group && Array.isArray(group.models) && group.models.length > 0) {
+            return group.models.map((m) => ({
+              id: m.id,
+              name: m.name || m.id,
+              vision: Array.isArray(m.inputModalities) ? m.inputModalities.includes('image') : undefined,
+            }));
+          }
+        }
+      } catch {
+        // 目录不可用：再试 adapter 的发现接口
+      }
       try {
         const found = await ctx.remote.llm.discoverModels('llm-pi-ai', { provider: providerId });
         if (found && found.ok && Array.isArray(found.value)) {
@@ -146,8 +164,24 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!current || current.modelMode !== MODE_DSH || !current.dshProvider) { setModels(undefined); return; }
         let alive = true;
-        remoteModelList(ctx, current.dshProvider).then((list) => { if (alive) setModels(list); });
-        return () => { alive = false; };
+        let settled = false;
+        setModels(undefined);
+        // 目录读取可能被拒或超时：2 秒后仍无结果就降级为手填，避免下拉永远空白。
+        const timer = setTimeout(() => {
+          if (alive && !settled) { settled = true; setModels(null); }
+        }, 2000);
+        remoteModelList(ctx, current.dshProvider).then((list) => {
+          if (!alive || settled) return;
+          settled = true;
+          clearTimeout(timer);
+          setModels(list);
+        }).catch(() => {
+          if (!alive || settled) return;
+          settled = true;
+          clearTimeout(timer);
+          setModels(null);
+        });
+        return () => { alive = false; clearTimeout(timer); };
       }, [ctx, current && current.modelMode, current && current.dshProvider]);
 
       if (snapshot.status === 'loading') return h('p', { role: 'status' }, '正在读取插件配置…');
@@ -296,7 +330,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-    inject: ['slots', 'configForms', 'remote', 'remote.llm'],
+    inject: ['slots', 'configForms', 'remote', 'remote.llm', 'remote.models'],
       apply(ctx) {
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

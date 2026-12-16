@@ -78,11 +78,35 @@ writeFileSync(changelogPath, updated);
 writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 run('git add CHANGELOG.md package.json');
 run(`git commit -q -m "chore(release): ${tagName}"`);
-run(`git tag ${tagName}`);
-console.log(`已提交并打 tag：${tagName}`);
+console.log(`已提交：${tagName}`);
 if (noPush) {
-  console.log('已跳过推送；确认后执行：git push origin main --tags');
+  run(`git tag ${tagName}`);
+  console.log(`已打本地 tag；确认后执行：git push origin main && git push origin ${tagName}`);
+  process.exit(0);
+}
+// main 受分支保护时不能直推：走 release/* 分支 + PR + squash 合并，再把 tag 打在合并提交上。
+let protectedMain = false;
+try {
+  run('gh api repos/{owner}/{repo}/branches/main/protection');
+  protectedMain = true;
+} catch {
+  protectedMain = false;
+}
+if (protectedMain) {
+  const branchName = `release/${tagName}`;
+  console.log('main 受保护：创建 release 分支并开 PR…');
+  run(`git switch -c ${branchName}`);
+  run(`git push -u origin ${branchName}`);
+  run(`gh pr create --title "chore(release): ${tagName}" --body "自动发布 ${tagName}（版本号与 CHANGELOG 由 scripts/release.mjs 生成）"`);
+  run('gh pr checks --watch --fail-fast');
+  run('gh pr merge --squash --delete-branch');
+  run('git switch main');
+  run('git pull --ff-only');
+  run(`git tag ${tagName}`);
+  run(`git push origin ${tagName}`);
+  console.log(`已合并并推送 tag；Release workflow 会自动创建 Release。`);
 } else {
+  run(`git tag ${tagName}`);
   run('git push origin main --tags');
   console.log('已推送；Release workflow 会自动创建 Release。');
 }
