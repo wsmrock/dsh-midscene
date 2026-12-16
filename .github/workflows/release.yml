@@ -24,6 +24,8 @@ jobs:
           node --check client.js
       - name: Unit tests
         run: node --test "tests/*.test.mjs"
+      - name: Compatibility contract
+        run: node scripts/compat-check.mjs
       - name: Build tarball
         id: pack
         run: echo "tgz=$(npm pack --silent | tail -n 1)" >> "$GITHUB_OUTPUT"

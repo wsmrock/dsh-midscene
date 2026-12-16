@@ -51,6 +51,14 @@ plugin_manager install_bundle <本目录绝对路径>
 
 > `workspace` 解析顺序：会话 header 的 `cwd` → `ctx.workingDirectory.get(session)` → 配置里的 `workspace` → 宿主 cwd；证据默认落 `<workspace>/_tmp/midscene_run/<runId>/`。
 
+### 升级（自用场景，无 npm）
+
+本插件**不发布 npm**，升级走 GitHub Release：
+
+1. 下载最新 `dsh-midscene-<版本>.tgz`（或直接拉本目录）。
+2. 「设置 → 插件」停用旧版 → 卸载 → 用新包 `plugin_manager install_bundle` 安装 → 刷新页面（F5）。
+3. 跑一次 `ui_status`，核对 `version` 与工具数；DSH 版本变化时按 [docs/compatibility.md](docs/compatibility.md) §4 冒烟。
+
 > 没装 Chrome 时 `ui_open` 会报 `E_CHROME_MISSING`：装 Google Chrome，或设置 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` 后执行 `npx playwright install chromium`。
 
 ## 本地验证（CI 等价 + 集成测试）

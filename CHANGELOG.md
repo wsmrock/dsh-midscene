@@ -8,7 +8,21 @@
 
 - 发布流程改为方案 A：`main` 分支保护 + PR 模板 + `scripts/release.mjs` 手动发布 + tag 触发的 `release.yml` 自动建 Release。
 - 版本策略改为按语义化意图升位（feat→minor、fix→patch、破坏性→major），废除「patch 满 10 升 minor」的固定节奏，详见 `CONTRIBUTING.md`。
+- 新增 `docs/compatibility.md`（DSH 兼容矩阵：9 个集成点 + 升级后 5 分钟冒烟清单）与 `scripts/compat-check.mjs`（`npm run compat`，CI 与 release 都跑）。
+- 新增 `.github/release_template.md`（Release/CHANGELOG 写作规范：摘要/Features/Fixes/Changes/工程）。
+- README 补「升级（自用场景，无 npm）」段；`CONTRIBUTING.md` §2 明确不发布 npm、同日同主题合并成一版。
 - 仓库公开后确认零 fork，历史按发布模型重写：每个版本一个 Conventional Commits 提交、tag 名不变、Release 说明统一模板。
+
+## [0.3.3] - 2026-12-16
+
+### 修复
+
+- 设置页「DSH 已配置模型」的模型下拉在自定义 provider 下显示空白：改为优先 `remote.models.catalog()`（与模型选择器同源），失败再退 `discoverModels`，2 秒无结果降级为手填；`inject` 补 `remote.models`。
+
+### 工程
+
+- `scripts/release.mjs` 适配受保护 `main`：改走 `release/vX.Y.Z` 分支 + PR + 轮询 `statusCheckRollup` + squash 合并。
+- 新增 `docs/compatibility.md`（DSH 兼容矩阵）与 `scripts/compat-check.mjs`（CI 可跑的插件侧契约检查）。
 
 ## [0.3.2] - 2026-12-16
 

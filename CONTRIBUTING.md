@@ -19,6 +19,8 @@
   - 新增能力 → minor
   - 缺陷修复 → patch
 - **废除**「只递增 patch、patch 满 10 才升 minor」的固定节奏：版本号表达变更性质，不表达提交数量。
+- **发布节奏（2026-12-16 起，对齐生态）**：同一主题/同一天的改动合并成一版再发；一条修复即可发 patch，不设「≥3 条」门槛；`docs`/`chore` 不单独发版；夹在发布里的破坏性改动 → `-rc.N` 预发布。
+- **不发布 npm**：本项目只维护 GitHub 仓库与 Release 附件（`dsh-midscene-<版本>.tgz`）；插件由使用者用 `plugin_manager install_bundle <本目录>` 或下载 tgz 安装。将来若要上 npm，再补 Trusted Publishing，不改变本流程。
 - 只有「用户可见、已复验」的变更才值得发版；纯文档、重构、CI 调整不发版。
 - 未经过用户复验的修复，用 pre-release（`vX.Y.Z-rc.N`，GitHub 标 pre-release）先发，确认后再发正式版。
 
