@@ -108,7 +108,9 @@ async function ensureBrowser(args = {}) {
   state.launch = launchSig;
   if (!state.runDir) ensureRun();
   const channel = process.env.DSH_MIDSCENE_CHROME_CHANNEL || "chrome";
-  const launchOptions = { channel, headless: args.headless !== false };
+  // 系统代理会把 ecloud.10086.cn 也劫持到本地代理，导致 ERR_EMPTY_RESPONSE；
+  // 浏览器一律直连（与 scripts/ec_session.py 的 --no-proxy-server 对齐）。
+  const launchOptions = { channel, headless: args.headless !== false, args: ["--no-proxy-server"] };
   const viewport =
     args.viewport && args.viewport.w && args.viewport.h
       ? { width: args.viewport.w, height: args.viewport.h }
