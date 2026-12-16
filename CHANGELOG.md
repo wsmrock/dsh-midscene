@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### 新增
+
+- feat: ui_pipeline 工具（triage/eval/evidence） (#16)
+
+
 ### Added
 
 - **`ui_pipeline` 工具**：把 `pipelines/` 的三个脚本接进工具面——`triage`（按问题描述分类诊断 + 探查计划）、`eval`（跑 golden 场景）、`evidence`（按选择器截图 + 探针 JSON），产物默认落 `_analysis/midscene/pipelines/`，复用当前会话的模型配置（内联/ env 文件），`out` 与目标地址受工作区红线约束。工具面 19 UI + 2 命令 = 21。
