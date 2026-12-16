@@ -1050,6 +1050,8 @@ function buildUiTools(bridge, config) {
           ...(d?.stats ? [`stats: ${d.stats.calls} calls, ok ${Math.round((d.stats.okRate ?? 0) * 100)}%, p95 ${d.stats.p95ms}ms, fail ${d.stats.fail}`] : []),
           ...(Array.isArray(d?.recent) ? d.recent.map((r) => `recent: #${r.seq ?? '-'} ${r.tool} ${r.ok ? 'ok' : 'fail'}${r.latencyMs != null ? ` ${r.latencyMs}ms` : ''}${r.errorClass ? ` ${r.errorClass}` : ''}`) : []),
           ...(d?.lastVideo ? [`video: ${d.lastVideo}`] : []),
+          ...(d?.activeRecording ? ['recording: on'] : []),
+          ...(d?.recordOrphan ? [`warn: 上次录制未收尾（runId ${d.recordOrphan.runId ?? '-'}，始于 ${d.recordOrphan.startedAt ?? '-'}），视频可能已丢失`] : []),
         ];
       }),
     },
@@ -1119,6 +1121,7 @@ function buildUiTools(bridge, config) {
       storageState: { type: 'string', description: 'evidence 的登录态 JSON 路径' },
       settleMs: { type: 'number', description: 'evidence 等待渲染毫秒（默认 1500）' },
       headed: { type: 'boolean', description: 'evidence 用有头浏览器' },
+      dryRun: { type: 'boolean', description: '只返回将要执行的命令与产物路径，不调用模型/浏览器、不落盘（默认 false）' },
     }),
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -1181,7 +1184,21 @@ function buildUiTools(bridge, config) {
         push('--height', args.height);
         push('--storageState', args.storageState);
         push('--settleMs', args.settleMs);
-        if (args.headed === true) argv.push('--headed', 'true');
+      if (args.headed === true) argv.push('--headed', 'true');
+      }
+      if (args.dryRun === true) {
+        return shell({
+          ok: true,
+          data: {
+            pipeline,
+            output: out,
+            dryRun: true,
+            command: [process.execPath, ...argv].join(' '),
+            note: pipeline === 'triage' ? 'triage 会调用一次 LLM（分类 + 计划），dryRun 未调用' : 'dryRun 未启动浏览器/未调用模型',
+          },
+          startedAt,
+          summary: `dryRun：${pipeline} 未执行（产物将写入 ${out}）`,
+        });
       }
       const timeoutMs = pipeline === 'evidence' ? 150000 : 240000;
       const result = await new Promise((resolvePromise) => {

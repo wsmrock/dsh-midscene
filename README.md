@@ -100,13 +100,13 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `ui_boolean` | 判定是/否，返回 true/false | `prompt` |
 | `ui_assert` | 断言页面满足描述，失败附截图 | `assertion`、`retries` |
 | `ui_query` | 按字段抽取结构化数据 | `demand`、`domIncluded` |
-| `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId；`stats`（调用数/成功率/p95）、`recent`（最近 5 条动作）、`lastVideo` | — |
+| `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId；`stats`（调用数/成功率/p95）、`recent`（最近 5 条动作）、`lastVideo`；`activeRecording`，以及 `recordOrphan`（上次录制没收尾时提示视频可能已丢失） | — |
 | `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径；`failures`（失败动作明细）、`video`（录屏文件） | — |
 | `ui_pipeline` | 跑内置流水线：triage 诊断 / eval golden 评估 / evidence 截图取证 | `pipeline`、`url`、`problem`、`out` 等 |
 | `ui_screenshot` | 截图到指定目录 | `outPath`、`fullPage` |
 | `ui_tabs` | 列出标签页；传下标则切换 | `index` |
 | `ui_switch_tab` | 切到指定标签页并作为后续操作页 | `index` |
-| `ui_record` | 录屏开关（open 前 start） | `start` / `stop`、`outDir` |
+| `ui_record` | 录屏开关（open 前 start）；stop 或 close 时把视频重命名成 `<runId>.webm`，元数据落 `record.json`（正常收尾即删除） | `start` / `stop`、`outDir` |
 | `ui_login` | 登录移动云 RAM 账号（默认读凭据文件），返回 `stage=captcha` + 验证码图 | `main`、`ramUser`、`password`、`storageStatePath`、`headless` |
 | `ui_login_code` | 提交验证码答案；失败返回新验证码图 | `code`、`storageStatePath` |
 | `ui_login_state` | 导出登录态 JSON，供 `ui_open({storageStatePath})` 免登录复用 | `outPath` |

@@ -31,6 +31,7 @@
     "assets",
     "lib",
     "runner/bridge.mjs",
+    "runner/record-meta.mjs",
     "runner/model-verify.mjs",
     "runner/package.json",
     "runner/lib",

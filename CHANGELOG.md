@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `ui_pipeline` 支持 `dryRun`：只返回将要执行的命令与产物路径，不调用模型/浏览器、不落盘（triage 的一次 LLM 调用不再被误触发）。
+- `ui_record` 跨进程可靠性：录制元数据落 `runDir/record.json`，正常 stop/close 删除；runner 重启后 `ui_status` 用 `recordOrphan` 提示「上次录制未收尾、视频可能已丢失」。
+- 录屏产物统一命名 `<runId>.webm`（stop/close 时重命名），`ui_status` 新增 `activeRecording`。
+- 测试：`tests/record.test.mjs`（跨进程 record.json 识别与清理），单测 73/73。
+
+### 修复
+
+- 录屏目录此前用 `join(ensureRun(), "video")` 拼成相对路径，会被写到 runner 工作目录而不是 `_tmp/midscene_run/<runId>/video`。
+
 ## [0.5.3] - 2026-12-16
 
 ### 新增

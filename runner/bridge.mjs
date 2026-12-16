@@ -9,12 +9,13 @@
  */
 import { chromium } from "playwright";
 import { PlaywrightPageAgent } from "@midscene/web/playwright";
-import { appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { clearRecordMeta, orphanRecord, writeRecordMeta } from "./record-meta.mjs";
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
 import { failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
@@ -72,6 +73,32 @@ function logAction(entry) {
       JSON.stringify({ ts: new Date().toISOString(), runId: state.runId, ...entry, seq: ++state.seq }) + "\n",
     );
   } catch {}
+}
+
+/** 视频收尾：取 Playwright 暂存路径 → 关闭上下文后重命名成 <runId>.webm。 */
+async function captureVideoPath() {
+  try {
+    if (state.page && state.page.video) {
+      const v = state.page.video();
+      if (v) return await v.path();
+    }
+  } catch {}
+  return null;
+}
+
+function finalizeVideo(pending, dir, runId) {
+  try {
+    clearRecordMeta(state.runDir);
+  } catch {}
+  if (!pending || !dir) return pending ?? null;
+  const target = join(dir, `${runId}.webm`);
+  try {
+    if (pending !== target) {
+      renameSync(pending, target);
+      return target;
+    }
+  } catch {}
+  return pending;
 }
 
 /** 读取当前 run 的 actions.jsonl（不存在时返回空数组）。 */
@@ -251,6 +278,7 @@ async function handle(cmd, args = {}) {
       loadModelEnv(ENV_PATH);
       const rows = currentActions();
       const stats = summarize(rows);
+      const stale = state.recordDir ? null : orphanRecord(state.runDir, state.runId);
       return {
         runId: state.runId,
         model: {
@@ -265,6 +293,8 @@ async function handle(cmd, args = {}) {
         stats: { calls: stats.calls, okRate: stats.okRate, p95ms: stats.p95ms, fail: stats.fail },
         recent: recentActions(rows, 5),
         lastVideo: state.videoFile ?? null,
+        activeRecording: !!state.recordDir,
+        recordOrphan: stale,
       };
     }
     case "report": {
@@ -654,19 +684,16 @@ async function handle(cmd, args = {}) {
 
     case "record": {
       if (args.stop) {
-        let video = null;
-        try {
-          if (state.page && state.page.video) {
-            const v = state.page.video();
-            if (v) video = await v.path();
-          }
-        } catch {}
-        state.videoFile = video;
-        logAction({ tool: "record", ok: true, video });
+        const dir = state.recordDir;
+        const runId = state.runId;
+        const pending = await captureVideoPath();
         await rebuildAgent();
         try { if (state.context) await state.context.close(); } catch {}
         try { if (state.browser) await state.browser.close(); } catch {}
         state.browser = null; state.context = null; state.page = null; state.recordDir = null;
+        const video = finalizeVideo(pending, dir, runId);
+        state.videoFile = video;
+        logAction({ tool: "record", ok: true, video });
         return { videoFile: video };
       }
       if (state.browser || state.context) {
@@ -674,8 +701,10 @@ async function handle(cmd, args = {}) {
         e.__class = "E_INVALID_STATE";
         throw e;
       }
-      const dir = args.outDir || join(state.runDir || ensureRun(), "video");
+      ensureRun();
+      const dir = args.outDir || join(state.runDir, "video");
       mkdirSync(dir, { recursive: true });
+      writeRecordMeta(state.runDir, { runId: state.runId, dir });
       state.recordDir = dir;
       return { recording: true, dir };
     }
@@ -702,9 +731,16 @@ async function handle(cmd, args = {}) {
     }
     case "close": {
       const runId = state.runId;
+      const recordDir = state.recordDir;
+      const pending = await captureVideoPath();
       try { if (state.agent) await state.agent.destroy(); } catch {}
       try { if (state.context) await state.context.close(); } catch {}
       try { if (state.browser) await state.browser.close(); } catch {}
+      const video = finalizeVideo(pending, recordDir, runId);
+      if (video) {
+        state.videoFile = video;
+        logAction({ tool: "record", ok: true, video, stoppedBy: "close" });
+      }
       state.agent = null; state.browser = null; state.context = null; state.page = null; state.recordDir = null;
       return { closed: true, runId };
     }
