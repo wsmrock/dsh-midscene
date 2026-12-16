@@ -35,7 +35,8 @@ test('runner 已启动后换工作区报 E_WORKSPACE_MISMATCH', () => {
 });
 
 test('sessionWorkspace 取 header.cwd；缺省返回 null', () => {
-  assert.equal(sessionWorkspace({ header: { cwd: 'D:/proj' } }), 'D:/proj');
+  const abs = process.platform === 'win32' ? 'D:/proj' : '/proj';
+  assert.equal(sessionWorkspace({ header: { cwd: abs } }), abs);
   assert.equal(sessionWorkspace({ header: { cwd: 'relative/path' } }), null);
   assert.equal(sessionWorkspace({ header: {} }), null);
   assert.equal(sessionWorkspace(undefined), null);

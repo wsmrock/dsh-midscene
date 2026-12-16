@@ -1,5 +1,6 @@
 # dsh-midscene
 
+[![CI](https://github.com/wsmrock/dsh-midscene/actions/workflows/ci.yml/badge.svg)](https://github.com/wsmrock/dsh-midscene/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![node](https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24-brightgreen)
 ![dsh](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.2-blueviolet)
@@ -16,6 +17,21 @@
 - **安全闸**：`exec_ps` 只放行项目脚本与只读命令；`exec_http` 只发 GET/HEAD 且限两个域名；`ui_open` 默认拦截金额类路径。
 - **密钥隔离**：模型配置从 `~/.dsh/secrets/midscene-model.env` 读，只注入 runner 子进程，不写宿主环境。
 - **零运行时依赖**：DSH 侧不依赖任何 npm 包；`@midscene/web` 与 Playwright 只在 runner 目录按需安装。
+
+## 演示
+
+一次典型的「点一下、断言、留证」调用（对本地静态页，`node scripts/integration.mjs --only local` 的真实产物）：
+
+```text
+ui_open  { url: "http://127.0.0.1:xxxx/" }        → title: 插件集成测试页
+ui_tap   { prompt: "点我按钮" }                    → 页面出现「已点击」
+ui_assert{ assertion: "页面中可见文字「已点击」" }  → pass
+ui_screenshot { outPath: "_analysis/midscene/itest/local-page.png" }
+```
+
+![本地静态页实测截图](docs/images/demo-local-page.png)
+
+注意：`ui_act` 是否真正点中，取决于模型；弱模型可能只"描述"不点击并返回成功。关键流程请用 `ui_tap`/`ui_input` 做确定性操作，再用 `ui_assert` 复核——上面的用例就是这么写的。
 
 ## 安装
 
@@ -99,6 +115,7 @@ MIDSCENE_MODEL_FAMILY=deepseek
 | `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验：非 http(s) 或命中即拒绝，浏览器不会触达页面 |
 | `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
+| 环境变量 `DSH_MIDSCENE_DISABLE` | 未设置 | 设为 `1` 时不注册任何 `ui_*` 工具（应急熔断），`exec_ps`/`exec_http` 保留 |
 
 ## 架构
 
@@ -160,6 +177,7 @@ node --test "tests/*.test.mjs"
 - `ui_query` 由模型抽取，页面无内容或 `demand` 含糊时可能返回空数组；此时 `data.warning` 会提示，不要当成"页面确实没有数据"。
 - 文件上传（`upload`）尚未实现：桥内无对应命令，需要上传时先 `ui_act` 模拟点击"选择文件"（系统文件框无法自动化），或在项目脚本里用 Playwright 直接 `setInputFiles`。
 - `ui_tap` / `ui_input` / `ui_boolean` 是即时操作，不做多步规划；连续多步仍用 `ui_act`。
+- `ui_open` 传 `headless:false` 即“有头运行”（与 `ui_record` 组合可录有头操作）；浏览器已打开时改这些启动参数会报 `E_INVALID_STATE`，需先 `ui_close`。
 
 ## 许可证
 

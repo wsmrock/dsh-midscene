@@ -1,6 +1,6 @@
 {
   "name": "dsh-midscene",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DeepSeek Harness 插件：用自然语言看屏、操作与断言浏览器（Playwright + Midscene），附只读命令与接口核对工具。",
   "type": "module",
   "scripts": {
@@ -38,11 +38,26 @@
     }
   },
   "icon": "./assets/icon.svg",
-  "keywords": ["dsh", "deepseek-harness", "plugin", "midscene", "playwright", "ui-automation"],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "midscene",
+    "playwright",
+    "ui-automation"
+  ],
   "author": "wsmrock",
   "license": "MIT",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
     "dsh": ">=0.3.0-rc.2"
+  },
+  "repository": {
+    "url": "git+https://github.com/wsmrock/dsh-midscene.git",
+    "type": "git"
+  },
+  "homepage": "https://github.com/wsmrock/dsh-midscene#readme",
+  "bugs": {
+    "url": "https://github.com/wsmrock/dsh-midscene/issues"
   }
 }

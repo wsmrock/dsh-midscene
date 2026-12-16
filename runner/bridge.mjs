@@ -36,6 +36,7 @@ const state = {
   actionsFile: null,
   recordDir: null,
   seq: 0,
+  shotSeq: 0,
 };
 
 function nowStamp() {
@@ -56,12 +57,16 @@ function ensureRun(runId) {
   process.env.MIDSCENE_RUN_DIR = join(state.runDir, "midscene");
   state.actionsFile = join(state.runDir, "actions.jsonl");
   state.seq = 0;
+  state.shotSeq = 0;
   return runId;
 }
 
 function logAction(entry) {
   try {
-    appendFileSync(state.actionsFile, JSON.stringify({ ts: new Date().toISOString(), runId: state.runId, ...entry }) + "\n");
+    appendFileSync(
+      state.actionsFile,
+      JSON.stringify({ ts: new Date().toISOString(), runId: state.runId, ...entry, seq: ++state.seq }) + "\n",
+    );
   } catch {}
 }
 
@@ -167,8 +172,8 @@ async function ensureAgent() {
 }
 
 async function shot(tag, fullPage = false) {
-  state.seq += 1;
-  const file = join(state.runDir, "screenshots", `${tag}-${String(state.seq).padStart(3, "0")}.png`);
+  state.shotSeq += 1;
+  const file = join(state.runDir, "screenshots", `${tag}-${String(state.shotSeq).padStart(3, "0")}.png`);
   try {
     await state.page.screenshot({ path: file, fullPage });
   } catch (err) {
@@ -477,8 +482,8 @@ async function handle(cmd, args = {}) {
         throw e;
       }
       if (outcome.kind === "captcha") {
-        state.seq += 1;
-        const captchaImage = join(state.runDir, "screenshots", `captcha-${String(state.seq).padStart(3, "0")}.png`);
+        state.shotSeq += 1;
+        const captchaImage = join(state.runDir, "screenshots", `captcha-${String(state.shotSeq).padStart(3, "0")}.png`);
         await outcome.dialog.locator("img").first().screenshot({ path: captchaImage });
         const png = await shot("login-captcha");
         logAction({ tool: "login", stage: "captcha", pageUrl: state.page.url(), ok: true, screenshot: png, captchaImage });
@@ -516,8 +521,8 @@ async function handle(cmd, args = {}) {
         throw e;
       }
       if (body.includes("验证码") || body.includes("安全保护")) {
-        state.seq += 1;
-        const captchaImage = join(state.runDir, "screenshots", `captcha-${String(state.seq).padStart(3, "0")}.png`);
+        state.shotSeq += 1;
+        const captchaImage = join(state.runDir, "screenshots", `captcha-${String(state.shotSeq).padStart(3, "0")}.png`);
         const still = state.page.locator(".el-dialog:visible, .el-message-box:visible").first();
         if ((await still.count()) > 0) {
           await still.locator("img").first().screenshot({ path: captchaImage }).catch(() => {});

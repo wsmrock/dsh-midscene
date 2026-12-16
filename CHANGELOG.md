@@ -2,6 +2,17 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] - 2026-12-15
+
+### Added
+
+- `DSH_MIDSCENE_DISABLE=1` 熔断：设为 `1` 时不注册任何 `ui_*` 工具（`exec_ps`/`exec_http` 保留），用于模型额度异常或页面突发风险时快速止血。
+- `actions.jsonl` 每条记录带自增 `seq`，跨 open/close 同一 runDir 内连续；截图计数独立为 `shotSeq`，不再与动作序号共用。
+
+### Changed
+
+- README 补充：`ui_open` 的 `headless:false` 即“有头运行”，与 `ui_record` 可组合完成有头录屏。
+
 ## [0.2.0] - 2026-12-15
 
 首个「可交付内网分发」版本：在 0.1.0 之上补齐确定性操作工具、分发元数据与合规声明。
@@ -16,6 +27,11 @@
 - `ui_input` 调用的 `agent.input()` 签名：v1.20 正式形式是 `input(locatePrompt, { value })`，两参旧重载会颠倒参数导致输入落空。
 
 ## [Unreleased]
+
+### Changed
+
+- `scripts/integration.mjs` 本地用例改为 `act → tap → assert`：`act` 的“成功”只是模型自述，弱模型可能只描述不点击；用 `tap` 做确定性点击后再断言，避免 CI 因模型波动误报。
+- README 增加「演示」段与实测截图，并写明 `ui_act` 的这一可靠性边界。
 
 ### Added
 

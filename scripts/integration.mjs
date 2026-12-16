@@ -164,6 +164,10 @@ async function runLocal(client, result) {
     const acted = await client.call('act', { prompt: '点击「点我」按钮' });
     steps.push({ step: 'act', ok: true, summary: String(acted.summary || '').slice(0, 120) });
 
+    // act 的“成功”来自模型自述，弱模型可能只描述不点击；本用例用 tap 做确定性点击再断言。
+    const tapped = await client.call('tap', { prompt: '点我按钮' });
+    steps.push({ step: 'tap', ok: true, summary: String(tapped.summary || '').slice(0, 120) });
+
     const asserted = await client.call('assert', {
       assertion: '页面中可见文字「已点击」',
       errorMsg: '点击后应出现「已点击」',

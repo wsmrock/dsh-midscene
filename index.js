@@ -255,7 +255,7 @@ function buildUiTools(bridge, config) {
     guidance: {
       section: 'tools-midscene-ui',
       order: 'TOOL_COMPUTER_USE',
-      text: 'dsh-midscene（ui_* 工具）：先 ui_open 打开页面，再用 ui_act 以自然语言操作；ui_assert/ui_query 断言与抽取；证据截图与报告落 _tmp/midscene_run/<runId>/。遇到灰置/禁用项不要反复 ui_act 硬点，改用 exec_ps 跑 DOM 探针取属性。',
+      text: 'dsh-midscene（ui_* 工具）：先 ui_open 打开页面；单步点击/输入用 ui_tap/ui_input（快且确定），多步流程用 ui_act；是/否判断用 ui_boolean，断言用 ui_assert，取结构化数据用 ui_query；证据截图与报告落 _tmp/midscene_run/<runId>/。遇到灰置/禁用项不要反复硬点，改用 exec_ps 跑 DOM 探针取属性。',
     },
   });
 
@@ -1028,6 +1028,10 @@ export function apply(ctx, config = {}) {
   }
   const runnerReady = existsSync(runnerPath) && existsSync(RUNNER_DEPS_DIR);
   const bridge = new RunnerBridge({ runnerPath, workspace, envFile });
+  const disabled = process.env.DSH_MIDSCENE_DISABLE === '1';
+  if (disabled) {
+    ctx.logger?.warn?.('[dsh-midscene] DSH_MIDSCENE_DISABLE=1，本次不注册任何 ui_* 工具（exec_ps/exec_http 保留）。');
+  }
   const workspaceOf = (exec) => {
     const session = exec?.agent?.session;
     const fromSession = sessionWorkspace(session);
@@ -1042,7 +1046,8 @@ export function apply(ctx, config = {}) {
     return null;
   };
   const uiTools = buildUiTools(bridge, config);
-  for (const tool of uiTools) {
+  const activeUiTools = disabled ? [] : uiTools;
+  for (const tool of activeUiTools) {
     const run = tool.execute;
     tool.execute = async (args, exec) => {
       if (!runnerReady) {
@@ -1056,7 +1061,7 @@ export function apply(ctx, config = {}) {
     };
   }
   const execTools = buildExecTools({ ...config, blockedUrlPatterns: config.blockedUrlPatterns || DEFAULT_BLOCKED }, workspace);
-  const all = [...uiTools, ...execTools];
+  const all = [...activeUiTools, ...execTools];
   if (config.enableExecDb) {
     ctx.logger?.info?.('[dsh-midscene] enableExecDb 已开启，但 exec_db 尚未实现，跳过注册');
   }
