@@ -1434,7 +1434,11 @@ export function isControlTool(name) {
 export function withinRoot(root, target) {
   if (typeof target !== 'string' || target.trim() === '') return false;
   if (typeof root !== 'string' || root.trim() === '') return false;
-  const rel = relative(resolve(root), resolve(target.trim()));
+  const rootDir = resolve(root);
+  const trimmed = target.trim();
+  // 相对路径按工作区解析（此前按宿主 process.cwd 解析，导致工作区内的相对 outPath 被误拒）
+  const absolute = isAbsolute(trimmed) ? resolve(trimmed) : resolve(rootDir, trimmed);
+  const rel = relative(rootDir, absolute);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 

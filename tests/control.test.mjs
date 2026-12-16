@@ -18,4 +18,7 @@ test('withinRoot 只接受工作区内路径', () => {
   assert.equal(withinRoot(root, resolve('C:/ws/../escape.png')), false);
   assert.equal(withinRoot(root, ''), false);
   assert.equal(withinRoot('', resolve('C:/ws/a')), false);
+  // 相对路径按工作区解析（0.5.2 修：此前按宿主 cwd 解析，工作区内的相对路径被误拒）
+  assert.equal(withinRoot(root, 'issues/a.png'), true);
+  assert.equal(withinRoot(root, '../escape.png'), false);
 });
