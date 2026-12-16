@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-16
+
+### 修复
+
+- fix: launch browser with --no-proxy-server (system proxy broke ecloud) (#14)
+
+
 ### Fixed
 
 - **浏览器启动加 `--no-proxy-server`**：系统代理会把 ecloud.10086.cn 路由到本地代理，`ui_open` 报 `net::ERR_EMPTY_RESPONSE`（与 `scripts/ec_session.py` 的同类修复对齐）。
