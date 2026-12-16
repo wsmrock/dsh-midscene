@@ -25,8 +25,21 @@ window.__ModuleLoader__.load({
     const ADVANCED_FIELDS = [
       { key: 'runnerPath', label: 'runner 入口', hint: 'bridge.mjs 绝对路径；留空用默认（plugins/dsh-midscene/runner/bridge.mjs）' },
       { key: 'envFile', label: '自定义 env 文件', hint: '仅「模型来源=env 文件」时生效；留空用 ~/.dsh/secrets/midscene-model.env' },
-      { key: 'blockedUrlPatterns', label: '只读红线正则', hint: '每行一个正则源码，命中即拒绝 ui_open / ui_login；留空用默认', multiline: true },
     ];
+
+    /** 逐行校验正则；返回去掉空行后的规则与错误说明。 */
+    function ruleErrors(text) {
+      const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
+      const errors = [];
+      lines.forEach((line, index) => {
+        try {
+          new RegExp(line);
+        } catch (err) {
+          errors.push(`第 ${index + 1} 行不是合法正则：${line}`);
+        }
+      });
+      return { lines, errors };
+    }
 
     function seed(value) {
       const v = value && typeof value === 'object' ? value : {};
@@ -197,10 +210,15 @@ window.__ModuleLoader__.load({
 
       const save = async () => {
         if (saving || !dirty) return;
+        const rules = ruleErrors(current.blockedUrlPatterns);
+        if (rules.errors.length > 0) {
+          setMessage(rules.errors[0] + '（未保存）');
+          return;
+        }
         const ops = [];
         for (const key of KEYS) {
           const value = key === 'blockedUrlPatterns'
-            ? String(current[key] || '').split('\n').map((s) => s.trim()).filter(Boolean)
+            ? rules.lines
             : String(current[key] || '').trim();
           const before = key === 'blockedUrlPatterns' ? effective.blockedUrlPatterns.split('\n').filter(Boolean).join('\n') : effective[key];
           const now = key === 'blockedUrlPatterns' ? value.join('\n') : value;
@@ -294,8 +312,26 @@ window.__ModuleLoader__.load({
       const envBlock = current.modelMode !== MODE_ENV ? null : h('div', null,
         textField('envFile', 'env 文件路径', '含 MIDSCENE_MODEL_* 的文件；留空用默认 ~/.dsh/secrets/midscene-model.env'));
 
+      const rules = ruleErrors(current.blockedUrlPatterns);
+      const security = h('div', { style: { marginTop: 18 } },
+        h('div', { style: { fontWeight: 600, fontSize: 13, marginBottom: 2 } }, '安全：只读红线（URL 阻断）'),
+        h('div', { style: { fontSize: 12, opacity: 0.7, margin: '2px 0 6px' } },
+          '每行一个 JS 正则源码，命中即拒绝 ui_open / ui_login；留空使用默认 4 条（/order /pay /refund /bill）。拦截发生在动作之后（事后审计），不会预测用户要做什么。'),
+        h('textarea', {
+          style: inputStyle(true),
+          value: String(current.blockedUrlPatterns || ''),
+          disabled,
+          placeholder: '/order\n/pay\n/refund\n/bill',
+          onChange: (e) => set({ blockedUrlPatterns: e.target.value }),
+        }),
+        rules.errors.length
+          ? h('div', { style: { color: 'var(--danger, #d92d20)', fontSize: 12, marginTop: 4 } }, rules.errors.join('；'))
+          : null,
+        h('div', { style: { fontSize: 12, opacity: 0.7, marginTop: 4 } },
+          `当前 ${rules.lines.length > 0 ? rules.lines.length : '默认 4'} 条规则；保存后下一次工具调用生效（不需重启 runner）。`));
+
       const advanced = h('details', { style: { marginTop: 6 } },
-        h('summary', { style: { cursor: 'pointer', fontSize: 13, opacity: 0.85 } }, '高级（runner 路径 / 只读红线）'),
+        h('summary', { style: { cursor: 'pointer', fontSize: 13, opacity: 0.85 } }, '高级（runner 路径 / 模型 env 文件）'),
         h('div', { style: { marginTop: 10 } },
           ADVANCED_FIELDS.filter((f) => f.key !== 'envFile').map((f) => f.multiline
             ? field(f.key, f.label, f.hint, h('textarea', {
@@ -315,6 +351,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { fontWeight: 600, fontSize: 13, marginBottom: 2 } }, '模型来源'),
         modeRow,
         dshBlock, customBlock, envBlock,
+        security,
         advanced,
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 14, flexWrap: 'wrap' } },
           h('button', { type: 'button', onClick: save, disabled: !dirty || saving || !snapshot.writable,

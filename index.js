@@ -436,10 +436,11 @@ function toErrorPayload(err) {
 }
 
 function buildUiTools(bridge, config) {
-  const blockedUrlPatterns =
-    Array.isArray(config.blockedUrlPatterns) && config.blockedUrlPatterns.length > 0
-      ? config.blockedUrlPatterns
-      : DEFAULT_BLOCKED;
+  // volatile 字段可能被设置页实时改写：每次调用时再读，不能 capture 快照。
+  const blockedNow = () => {
+    const value = config.blockedUrlPatterns;
+    return Array.isArray(value) && value.length > 0 ? value : DEFAULT_BLOCKED;
+  };
   const tools = [];
 
   tools.push({
@@ -472,7 +473,7 @@ function buildUiTools(bridge, config) {
       const args = asRecord(rawArgs);
       const startedAt = Date.now();
       try {
-        const data = await bridge.call('open', { ...args, blockedUrlPatterns });
+        const data = await bridge.call('open', { ...args, blockedUrlPatterns: blockedNow() });
         return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: `已打开 ${data.url}`, screenshot: data.screenshot ?? null });
       } catch (err) {
         return shell({ ok: false, data: null, startedAt, summary: 'open 失败', error: toErrorPayload(err) });
@@ -915,7 +916,7 @@ function buildUiTools(bridge, config) {
       try {
         const data = await bridge.call(
           'login',
-          { ...creds, loginUrl: args.loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns },
+          { ...creds, loginUrl: args.loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns: blockedNow() },
           130000,
         );
         return shell({
@@ -962,7 +963,7 @@ function buildUiTools(bridge, config) {
       try {
         const data = await bridge.call(
           'login_code',
-          { code: args.code, storageStatePath: args.storageStatePath, blockedUrlPatterns },
+          { code: args.code, storageStatePath: args.storageStatePath, blockedUrlPatterns: blockedNow() },
           130000,
         );
         return shell({
@@ -1143,7 +1144,7 @@ function buildUiTools(bridge, config) {
       if (pipeline === 'evidence' && !String(args.selector || '').trim()) {
         return shell({ ok: false, data: null, startedAt, summary: '参数错误：evidence 需要 selector', error: { class: 'E_INVALID_INPUT', message: 'evidence 需要 selector（要截取/探针的元素，如 h1、.el-card）；anchor 只用于滚动定位' } });
       }
-      const urlReason = pipeline === 'eval' ? null : blockedUrlReason(String(args.url || '').trim(), patternList(blockedUrlPatterns));
+      const urlReason = pipeline === 'eval' ? null : blockedUrlReason(String(args.url || '').trim(), patternList(blockedNow()));
       if (urlReason) {
         return shell({ ok: false, data: null, startedAt, summary: '地址被只读红线拦截', error: { class: 'E_BLOCKED_URL', message: urlReason } });
       }

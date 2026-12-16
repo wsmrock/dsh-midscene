@@ -138,7 +138,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `customBaseUrl` / `customModel` / `customApiKey` / `customFamily` | 自定义模式的四项，页面直接填写 |
 | `runnerPath` | runner 入口路径；改动会在下次调用时重启 runner |
 | `envFile` | 模型 env 文件路径；下次拉起 runner 时重读，无需重启 |
-| `blockedUrlPatterns` | 每行一个正则源码；立即生效（`ui_open`/`ui_login` 前置校验 + `ctx.tools.guard`） |
+| `blockedUrlPatterns` | 独立「安全：只读红线」区块，每行一个正则源码；逐行校验，非法行阻止保存；保存后下一次工具调用生效（守护层实时读取，无需重载） |
 
 复用 DSH 模型的 provider/model 下拉来自 `ctx.remote.llm.listProviders()` / `discoverModels()`；远端不可用时自动降级为文本输入。
 
