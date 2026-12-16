@@ -8,14 +8,9 @@
 
 ### 修复
 
-- fix(act): retry once with page context, log failed actions (#9)
-
-### 文档
-
-- docs(changelog): clear released bullets after v0.4.0 (#8)
-
-
-暂无。
+- `ui_act` 首次动作抛错、或结果明确声明零动作时，自动带「当前 URL + 可见文本摘要」重试一次；成功返回带 `note`，最终失败仍抛原始错误。
+- 失败动作也写入 `actions.jsonl`（`ok:false`、`retried`、`error`、截图），会话审计不再漏失败步骤。
+- 纯逻辑抽到 `runner/lib/act-heal.mjs`，单测 +6（总数 63）。
 
 ## [0.4.0] - 2026-12-16
 
