@@ -7,3 +7,4 @@ midscene_run/
 _analysis/
 .DS_Store
 Thumbs.db
+*.tgz

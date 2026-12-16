@@ -25,7 +25,8 @@ jobs:
       - name: Unit tests
         run: node --test "tests/*.test.mjs"
       - name: Build tarball
-        run: npm pack --silent
+        id: pack
+        run: echo "tgz=$(npm pack --silent | tail -n 1)" >> "$GITHUB_OUTPUT"
       - name: Extract release notes
         run: node scripts/changelog-section.mjs "${GITHUB_REF_NAME}" > release-notes.md
       - name: Create GitHub Release
@@ -34,7 +35,7 @@ jobs:
         run: |
           prerelease=""
           case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${GITHUB_REF_NAME}" ./*.tgz \
+          gh release create "${GITHUB_REF_NAME}" "${{ steps.pack.outputs.tgz }}" \
             --title "${GITHUB_REF_NAME}" \
             --notes-file release-notes.md \
             --repo "${GITHUB_REPOSITORY}" ${prerelease}
