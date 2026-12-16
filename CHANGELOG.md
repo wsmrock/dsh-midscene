@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-16
+
+### 修复
+
+- fix(act): retry once with page context, log failed actions (#9)
+
+### 文档
+
+- docs(changelog): clear released bullets after v0.4.0 (#8)
+
+
 暂无。
 
 ## [0.4.0] - 2026-12-16
