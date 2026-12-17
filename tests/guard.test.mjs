@@ -7,7 +7,9 @@ const patterns = [/\/order\b/, /\/pay\b/];
 
 test('http(s) 普通地址放行', () => {
   assert.equal(blockedUrlReason('https://ecloud.10086.cn/portal', patterns), null);
-  assert.equal(blockedUrlReason('http://127.0.0.1:13465', patterns), null);
+  // 2026-12-17 起默认拒绝本机/私网（SSRF 面），显式 allowPrivateHosts 才放行
+  assert.match(blockedUrlReason('http://127.0.0.1:13465', patterns), /私网地址/);
+  assert.equal(blockedUrlReason('http://127.0.0.1:13465', patterns, { allowPrivate: true }), null);
 });
 
 test('空地址不拦截（由工具自身处理）', () => {

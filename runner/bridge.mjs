@@ -16,6 +16,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { clearRecordMeta, orphanRecord, writeRecordMeta } from "./record-meta.mjs";
+
+/** 输入回显打码：显式 sensitive 或提示词命中密码/密钥语义时，一律不回显文本。 */
+const SENSITIVE_RE = /密码|口令|passw|pwd|密钥|key|token|secret|验证码|captcha|credential|授权码/i;
+function inputSummary(args) {
+  const value = String(args?.value ?? "");
+  const sensitive = args?.sensitive === true || SENSITIVE_RE.test(String(args?.prompt ?? ""));
+  return sensitive ? "已输入：***（敏感内容不回显）" : `已输入：${value.slice(0, 60)}`;
+}
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
 import { failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
@@ -401,12 +409,30 @@ async function handle(cmd, args = {}) {
       await agent.input(args.prompt, { value: args.value });
       const png = await shot("input");
       logAction({ tool: "input", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
-      return { summary: `已输入：${args.value.slice(0, 60)}`, url: state.page.url(), screenshot: png, reportPath: reportPath() };
+      return { summary: inputSummary(args), url: state.page.url(), screenshot: png, reportPath: reportPath() };
     }
     case "upload": {
       if (!args.prompt || !Array.isArray(args.files) || args.files.length === 0) {
         const e = new Error("upload 需要 prompt 与 files（至少一个文件路径）");
         e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      // 目标站点白名单：默认空=禁止上传，避免把本地文件外发给任意站点。
+      const allowedHosts = String(process.env.MIDSCENE_UPLOAD_HOSTS || "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      let uploadHost = "";
+      try {
+        uploadHost = new URL(state.page.url()).hostname.toLowerCase();
+      } catch {
+        uploadHost = "";
+      }
+      if (allowedHosts.length === 0 || !allowedHosts.includes(uploadHost)) {
+        const e = new Error(
+          `ui_upload 的目标站点 ${uploadHost || "未知"} 不在白名单内；请在插件设置里把该站点加入 uploadHosts`,
+        );
+        e.__class = "E_NOT_ALLOWED";
         throw e;
       }
       const agent = await ensureAgent();

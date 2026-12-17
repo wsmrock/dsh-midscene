@@ -95,7 +95,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `ui_open` | 启动/接管浏览器并可选导航 | `url`、`headless`、`storageStatePath`、`persistentProfile`、`cdpEndpoint`、`viewport` |
 | `ui_act` | 自然语言动作 | `prompt`、`deepThink`、`back`、`timeoutMs`（5–100s） |
 | `ui_tap` | 即时点击（不规划，比 act 快） | `prompt`、`deepLocate` |
-| `ui_input` | 即时输入文本 | `prompt`（目标输入框）、`value` |
+| `ui_input` | 即时输入文本 | `prompt`（目标输入框）、`value`、`sensitive`（密码/密钥置 true，回显与日志打码） |
 | `ui_upload` | 上传文件（先等文件框再点，无框回退 `input[type=file]`） | `prompt`（上传入口）、`files`（绝对路径数组）、`timeoutMs` |
 | `ui_boolean` | 判定是/否，返回 true/false | `prompt` |
 | `ui_assert` | 断言页面满足描述，失败附截图 | `assertion`、`retries` |
@@ -123,6 +123,8 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `envFile` | `~/.dsh/secrets/midscene-model.env` | 模型配置来源；也可配 `env()` 引用。进程环境里已有的 `MIDSCENE_MODEL_*` 优先于文件 |
 | `credFile` | `~/.dsh/secrets/ecloud-ram-<账号>.txt` | `ui_login` 默认凭据来源：优先 `DSH_MIDSCENE_CRED_FILE`，否则取 secrets 目录下首个 `ecloud-ram-*.txt` |
 | `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验；`ui_act`/`ui_tap`/`ui_input` 执行后再复核一次 `page.url()`，命中返回 `E_BLOCKED_URL_AFTER_ACTION` |
+| `allowPrivateHosts` | `false` | 默认拒绝 `localhost`/`127.*`/`10.*`/`172.16-31.*`/`192.168.*`/`169.254.*`/`::1`；确需访问本机页面时设为 `true`（防 SSRF 式内网探测） |
+| `uploadHosts` | `[]` | `ui_upload` 只允许上传到这些站点（host 精确匹配）；默认空=一律拒绝，避免把本地文件外发给任意站点 |
 | `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
 | 环境变量 `DSH_MIDSCENE_DISABLE` | 未设置 | 设为 `1` 时不注册任何 `ui_*` 工具（应急熔断），`exec_ps`/`exec_http` 保留 |
@@ -166,7 +168,9 @@ DSH 宿主进程
 
 ## 安全模型
 
-细节见 [SECURITY.md](SECURITY.md)：命令白名单、接口白名单、金额页拦截、密钥隔离、动作日志。红线在宿主侧由 `ctx.tools.guard` 执行（`ui_open`/`ui_login` 的 URL 仅 http(s)、不命中红线），浏览器与 runner 都不会触达被拒地址；runner 内的同名校验作为第二道防线保留。
+细节见 [SECURITY.md](SECURITY.md)：命令白名单、接口白名单、金额页拦截、密钥隔离、动作日志。红线在宿主侧由 `ctx.tools.guard` 执行（`ui_open`/`ui_login` 的 URL 仅 http(s)、不命中红线、默认拒绝本机/私网地址），浏览器与 runner 都不会触达被拒地址；runner 内的同名校验作为第二道防线保留。
+
+0.6.0 起另有三条最小权限约束：**子进程环境白名单**（只透传 PATH/TEMP 等运行必需项与 `MIDSCENE_*`，不再继承宿主全部 env）、**输入打码**（`ui_input` 命中密码/密钥语义或 `sensitive:true` 时不回显明文）、**上传白名单**（`ui_upload` 默认禁止，`uploadHosts` 显式放行目标站点）。
 
 ## 开发
 

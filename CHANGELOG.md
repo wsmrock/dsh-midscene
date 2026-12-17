@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+### 安全
+- **宿主→runner 环境白名单**：不再 `...process.env` 全量继承，只透传 PATH/PATHEXT/SystemRoot/TEMP/HOME/APPDATA 等运行必需项与 `MIDSCENE_*`/`DSH_MIDSCENE_*`；宿主云凭据不会被 runner 及其依赖读到。
+- **输入打码**：`ui_input` 新增 `sensitive` 参数；提示词命中密码/口令/密钥/验证码等语义时，返回值与 `actions.jsonl` 只记 `***（敏感内容不回显）`。
+- **`rg` 收紧**：`exec_ps` 只允许搜索工作区内的相对路径，绝对路径/UNC 返回 `E_NOT_ALLOWED`。
+- **私网拦截**：`ui_open`/`ui_login` 默认拒绝 localhost/127.*/10.*/172.16-31.*/192.168.*/169.254.*/::1（`E_BLOCKED_URL`）；新增 `allowPrivateHosts`。
+- **上传白名单**：`ui_upload` 默认拒绝，新增 `uploadHosts` 显式放行目标站点。
+- **Actions 锁 SHA**：CI 的 checkout/setup-node 固定到 v4.2.2 / v4.0.4 的 commit。
+
+### 测试
+- 新增 `tests/security.test.mjs`（私网判定、URL 拦截与放行、`rg` 路径限制、env 白名单）；80 项全绿。
+
 ## [0.5.8] - 2026-12-17
 
 ### 安全

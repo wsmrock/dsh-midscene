@@ -18,8 +18,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: ['22.19', '24']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # 供应链：Actions 锁到具体 commit（v4.2.2 / v4.0.4），避免 tag 被移动
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@0a44ba7841725637a19e28fa30b79a866c81b0a6 # v4.0.4
         with:
           node-version: ${{ matrix.node }}
       - name: Syntax check

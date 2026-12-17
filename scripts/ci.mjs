@@ -67,7 +67,7 @@ for (const file of SYNTAX_FILES) {
   if (!existsSync(wf)) problems.push('缺少 .github/workflows/ci.yml');
   else {
     const text = readFileSync(wf, 'utf8');
-    for (const needle of ['on:', 'jobs:', 'actions/checkout@v4', 'actions/setup-node@v4', 'node --check', 'node --test']) {
+    for (const needle of ['on:', 'jobs:', 'actions/checkout@', 'actions/setup-node@', 'node --check', 'node --test']) {
       if (!text.includes(needle)) problems.push(`workflow 缺 "${needle}"`);
     }
   }

@@ -75,6 +75,10 @@ export const Config = schema
     envFile: schema.string().volatile(),
     /** 只读红线 URL 正则（每项为正则源码），命中即拒绝打开/登录。 */
     blockedUrlPatterns: schema.array(schema.string()).volatile(),
+    /** 允许访问本机/私网地址（默认 false，防止把浏览器当内网探测器）。 */
+    allowPrivateHosts: schema.boolean().volatile(),
+    /** ui_upload 的目标站点 host 白名单（默认空=禁止上传，避免本地文件外发）。 */
+    uploadHosts: schema.array(schema.string()).volatile(),
     /** 模型来源：`dsh`=复用 DSH 已配置模型；`custom`=页面直接填写；`envFile`=从 env 文件读取。 */
     modelMode: schema.string().volatile(),
     /** 复用模式下选择的 provider / model（空=跟随 DSH 默认模型）。 */
@@ -246,12 +250,40 @@ const SETUP_HINT = `node "${join(PLUGIN_ROOT, 'scripts', 'setup.mjs')}"`;
 const UI_CALL_TIMEOUT_MS = 100000;
 const EXEC_CALL_TIMEOUT_MS = 120000;
 
+/**
+ * Host→runner 的 env 白名单：只透传运行子进程必需的键。
+ * 此前用 `...process.env` 会把 ECLOUD_ACCESS_KEY 等宿主凭据一并交给 runner 及其依赖。
+ */
+const CHILD_ENV_EXACT = new Set(
+  [
+    'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR',
+    'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'HOME', 'APPDATA', 'LOCALAPPDATA',
+    'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'OS', 'LANG', 'LC_ALL',
+    'PLAYWRIGHT_BROWSERS_PATH',
+  ],
+);
+const CHILD_ENV_PREFIXES = ['MIDSCENE_', 'DSH_MIDSCENE_'];
+
+/** 构造 runner 的环境：白名单 + 工作区 + 上传白名单。 */
+export function childEnvFor(workspace, uploadHosts = []) {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const upper = key.toUpperCase();
+    if (CHILD_ENV_EXACT.has(upper)) env[upper] = value;
+    else if (CHILD_ENV_PREFIXES.some((p) => upper.startsWith(p))) env[key] = value;
+  }
+  env.DSH_MIDSCENE_WORKSPACE = workspace;
+  if (Array.isArray(uploadHosts) && uploadHosts.length > 0) env.MIDSCENE_UPLOAD_HOSTS = uploadHosts.join(',');
+  return env;
+}
+
 class RunnerBridge {
-  constructor({ runnerPath, workspace, envFile, modelEnv }) {
+  constructor({ runnerPath, workspace, envFile, modelEnv, uploadHosts }) {
     this.runnerPath = runnerPath;
     this.workspace = resolve(workspace);
     this.envFile = envFile;
     this.modelEnv = modelEnv || { source: 'env-file', envFile };
+    this.uploadHosts = Array.isArray(uploadHosts) ? uploadHosts.slice() : [];
     this.child = null;
     this.rl = null;
     this.nextId = 1;
@@ -259,12 +291,14 @@ class RunnerBridge {
     this.stderrTail = [];
   }
 
+  /** 更新 ui_upload 目标站点白名单；已启动的 runner 需要重启才能生效（下次 close/open）。 */
+  setUploadHosts(list) {
+    this.uploadHosts = Array.isArray(list) ? list.slice() : [];
+  }
+
   /** 子进程（runner 与 pipelines）应继承的环境：内联模型直接注入，文件模式传指针。 */
   childEnv() {
-    const env = {
-      ...process.env,
-      DSH_MIDSCENE_WORKSPACE: this.workspace,
-    };
+    const env = childEnvFor(this.workspace, this.uploadHosts);
     if (this.modelEnv?.source === 'inline') {
       // 内联模型：显式覆盖，并清掉可能残留的 env 文件指针
       Object.assign(env, this.modelEnv.vars);
@@ -463,8 +497,9 @@ function buildUiTools(bridge, config) {
   // volatile 字段可能被设置页实时改写：每次调用时再读，不能 capture 快照。
   const blockedNow = () => {
     const value = config.blockedUrlPatterns;
-    return Array.isArray(value) && value.length > 0 ? value : DEFAULT_BLOCKED;
+    return patternList(Array.isArray(value) && value.length > 0 ? value : DEFAULT_BLOCKED);
   };
+  const allowPrivateNow = () => config.allowPrivateHosts === true;
   const tools = [];
 
   tools.push({
@@ -591,6 +626,7 @@ function buildUiTools(bridge, config) {
     parameters: compileParameters({
       prompt: { type: 'string', required: true, description: '目标输入框描述，如“搜索框”。' },
       value: { type: 'string', required: true, description: '要输入的文本。' },
+      sensitive: { type: 'boolean', description: '敏感内容（密码/密钥）；回显与日志一律打码。' },
       timeoutMs: { type: 'number', description: '超时，默认 60000。' },
     }),
     output: {
@@ -1171,7 +1207,7 @@ function buildUiTools(bridge, config) {
       if (pipeline === 'evidence' && !String(args.selector || '').trim()) {
         return shell({ ok: false, data: null, startedAt, summary: '参数错误：evidence 需要 selector', error: { class: 'E_INVALID_INPUT', message: 'evidence 需要 selector（要截取/探针的元素，如 h1、.el-card）；anchor 只用于滚动定位' } });
       }
-      const urlReason = pipeline === 'eval' ? null : blockedUrlReason(String(args.url || '').trim(), patternList(blockedNow()));
+      const urlReason = pipeline === 'eval' ? null : blockedUrlReason(String(args.url || '').trim(), blockedNow(), { allowPrivate: allowPrivateNow() });
       if (urlReason) {
         return shell({ ok: false, data: null, startedAt, summary: '地址被只读红线拦截', error: { class: 'E_BLOCKED_URL', message: urlReason } });
       }
@@ -1450,14 +1486,45 @@ function buildExecTools(config, workspace) {
   return tools;
 }
 
-/** 校验待打开/登录 URL：仅 http(s)，且不得命中只读红线；返回拒绝原因或 null。 */
-function blockedUrlReason(url, patterns) {
+/** 本机/私网地址判定（SSRF 面：默认拒绝，allowPrivateHosts=true 才放行）。 */
+export function isPrivateHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (h === '::1' || h === '0.0.0.0') return true;
+  return (
+    /^127\./.test(h) ||
+    /^10\./.test(h) ||
+    /^192\.168\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
+    /^169\.254\./.test(h)
+  );
+}
+
+/** 校验待打开/登录 URL：仅 http(s)、不得命中只读红线、默认拒绝本机/私网；返回拒绝原因或 null。 */
+export function blockedUrlReason(url, patterns, opts = {}) {
   if (typeof url !== 'string' || url.trim() === '') return null;
   if (!/^https?:\/\//i.test(url)) return `E_BLOCKED_URL: 仅允许 http(s) 地址（${url}）`;
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return `E_BLOCKED_URL: 无法解析地址（${url}）`;
+  }
+  if (opts.allowPrivate !== true && isPrivateHost(host)) {
+    return `E_BLOCKED_URL: ${host} 是本机/私网地址；如确需访问，请把设置项 allowPrivateHosts 设为 true。`;
+  }
   for (const re of patterns) {
     if (re.test(url)) return `E_BLOCKED_URL: ${url} 命中只读红线 ${re.source}`;
   }
   return null;
+}
+
+/** 把配置里的字符串数组（或逗号分隔字符串）规范成去空的字符串列表。 */
+export function toStringList(values) {
+  if (Array.isArray(values)) return values.map((v) => String(v).trim()).filter(Boolean);
+  if (typeof values === 'string' && values.trim()) return values.split(',').map((v) => v.trim()).filter(Boolean);
+  return [];
 }
 
 /** 把配置项（数组或字符串源码）规范成 RegExp 列表。 */
@@ -1489,6 +1556,8 @@ export function apply(ctx, config = {}) {
     runnerPath: resolve(configValue(config.runnerPath) || DEFAULT_RUNNER_PATH),
     envFile: resolve(configValue(config.envFile) || DEFAULT_ENV_FILE),
     blocked: patternList(configValue(config.blockedUrlPatterns)),
+    allowPrivate: configValue(config.allowPrivateHosts) === true,
+    uploadHosts: toStringList(configValue(config.uploadHosts)),
     model: {
       mode: String(configValue(config.modelMode) || 'dsh').trim() || 'dsh',
       dshProvider: String(configValue(config.dshProvider) || '').trim(),
@@ -1640,12 +1709,13 @@ export function apply(ctx, config = {}) {
             // 诊断日志失败不影响调用
           }
         }
-        bridge.useSettings({ runnerPath: settings.runnerPath, modelEnv });
+      bridge.useSettings({ runnerPath: settings.runnerPath, modelEnv });
+      bridge.setUploadHosts(settings.uploadHosts);
         if (tool.name === 'ui_open' || tool.name === 'ui_login') {
           const a = args || {};
           const target =
             typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
-          const reason = blockedUrlReason(target, settingsNow().blocked);
+          const reason = blockedUrlReason(target, settings.blocked, { allowPrivate: settings.allowPrivate });
           if (reason) throw Object.assign(new Error(reason), { __class: 'E_BLOCKED_URL' });
         }
         // P1：上传文件与证据落盘只允许写进当前工作区
@@ -1683,7 +1753,7 @@ export function apply(ctx, config = {}) {
       // P1：动作执行后再复核一次地址，防止 act/tap/input 绕过开屏红线
       const url = result?.data?.url;
       if (url && (tool.name === 'ui_act' || tool.name === 'ui_tap' || tool.name === 'ui_input')) {
-        const reason = blockedUrlReason(url, settings.blocked);
+      const reason = blockedUrlReason(url, settings.blocked, { allowPrivate: settings.allowPrivate });
         if (reason) {
           return {
             ...result,
@@ -1728,7 +1798,8 @@ export function apply(ctx, config = {}) {
       const a = exec.arguments || {};
       const url =
         typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
-      return blockedUrlReason(url, settingsNow().blocked) ?? undefined;
+      const current = settingsNow();
+      return blockedUrlReason(url, current.blocked, { allowPrivate: current.allowPrivate }) ?? undefined;
     });
     if (typeof guardDisposer === 'function') disposers.push(guardDisposer);
   }
@@ -1757,4 +1828,4 @@ export function sessionWorkspace(session) {
   return null;
 }
 
-export { RunnerBridge, buildUiTools, buildExecTools, blockedUrlReason, DEFAULT_RUNNER_PATH, PLUGIN_ROOT };
+export { RunnerBridge, buildUiTools, buildExecTools, DEFAULT_RUNNER_PATH, PLUGIN_ROOT };
