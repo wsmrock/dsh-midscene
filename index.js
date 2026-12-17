@@ -825,6 +825,46 @@ function buildUiTools(bridge, config) {
   });
 
   tools.push({
+    name: 'ui_probe',
+    isConcurrencySafe: () => false,
+    description:
+      'DOM 探针：按 CSS selector 取元素属性（text/disabled/title/aria-label/aria-disabled/可见性/坐标/颜色/透明度）并汇总悬停 tooltip，返回 allInView 供“现象是否在屏内”判定。用于“灰置/无说明/半截图”类取证，代替手写 JS。',
+    parameters: compileParameters({
+      selector: { type: 'string', required: true, description: 'CSS 选择器，如 .provider-detail-item.disabled。' },
+      limit: { type: 'number', description: '最多取多少个元素（1–50，默认 20）。' },
+      hoverTooltip: { type: 'boolean', description: '是否悬停采样 tooltip（默认 true，最多前 5 个元素）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const ok = asRecord(value).ok;
+        const d = asRecord(value).data ?? {};
+        const items = Array.isArray(d.items) ? d.items : [];
+        const lines = [
+          `ui_probe: ${ok ? 'ok' : 'failed'}`,
+          `count: ${d.count ?? 0}  allInView: ${d.allInView === true}`,
+          ...items.map((it) =>
+            `<${it.tag}> "${String(it.text ?? '').slice(0, 80)}" x${it.rect?.x},y${it.rect?.y} ${it.rect?.w}×${it.rect?.h}` +
+            ` visible=${it.visible} disabled=${it.disabled} title="${it.title ?? ''}" aria="${it.ariaLabel ?? ''}"`,
+          ),
+          ...(Array.isArray(d.tooltips) && d.tooltips.length ? d.tooltips.map((t) => `tooltip: ${t}`) : []),
+        ];
+        return lines;
+      }),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      try {
+        const args = normalizeProbeArgs(rawArgs);
+        const data = await bridge.call('probe', args);
+        return shell({ ok: true, data, startedAt, summary: `探针命中 ${data.count} 个元素，allInView=${data.allInView}`, screenshot: data.screenshot ?? null });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'probe 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
     name: 'ui_tabs',
     isConcurrencySafe: () => false,
     description: '列出所有标签页（index/url/title）；传 index 则切换到该标签页。',
@@ -1133,8 +1173,11 @@ function buildUiTools(bridge, config) {
   const reportTool = {
     name: 'ui_report',
     isConcurrencySafe: () => true,
-    description: '返回本次会话的 Midscene HTML 报告、截图列表、actions.jsonl 路径与 runDir，供取证归档。',
-    parameters: compileParameters({}),
+    description: '返回本次会话的 Midscene HTML 报告、截图列表、actions.jsonl 路径与 runDir，供取证归档。prune=true 时清理本次 run（删 HTML 报告、截图只留 keep 张）。',
+    parameters: compileParameters({
+      prune: { type: 'boolean', description: '清理本次 run：删 HTML 报告、只保留最近 keep 张截图。' },
+      keep: { type: 'number', description: 'prune 时保留的截图数（1–200，默认 20）。' },
+    }),
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: textRenderer((args, value) => {
@@ -1147,6 +1190,7 @@ function buildUiTools(bridge, config) {
           `actions: ${d?.actionsFile ?? '-'}`,
           `screenshots: ${Array.isArray(d?.screenshots) ? d.screenshots.length : 0}`,
           ...(d?.video ? [`video: ${d.video}`] : []),
+          ...(d?.pruned ? [`pruned: ${Math.round(d.pruned.bytesBefore / 1024)}KB → ${Math.round(d.pruned.bytesAfter / 1024)}KB（截图保留 ${d.pruned.keptScreenshots} 张）`] : []),
           ...(Array.isArray(d?.failures) && d.failures.length
             ? d.failures.map((f) => `failure: #${f.seq ?? '-'} ${f.tool} ${f.errorClass ?? ''} ${f.message ?? ''}`.trim())
             : ['failures: 0']),
@@ -1156,8 +1200,8 @@ function buildUiTools(bridge, config) {
     async execute(rawArgs) {
       const startedAt = Date.now();
       try {
-        const data = await bridge.call('report', asRecord(rawArgs));
-        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: '报告路径已返回' });
+        const data = await bridge.call('report', normalizeReportArgs(rawArgs));
+        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: data.pruned ? '报告已返回并完成清理' : '报告路径已返回' });
       } catch (err) {
         return shell({ ok: false, data: null, startedAt, summary: 'report 失败', error: toErrorPayload(err) });
       }
@@ -1537,6 +1581,28 @@ export function patternList(values, fallback = DEFAULT_BLOCKED) {
   return source.map((p) => (p instanceof RegExp ? p : new RegExp(String(p))));
 }
 
+/** ui_probe 参数归一：selector 去空白、limit 1–50、hoverTooltip 默认 true。 */
+function normalizeProbeArgs(raw) {
+  const args = asRecord(raw);
+  const selector = typeof args.selector === 'string' ? args.selector.trim() : '';
+  if (!selector) {
+    const e = new Error('probe 需要 selector');
+    e.__class = 'E_INVALID_INPUT';
+    throw e;
+  }
+  return {
+    selector,
+    limit: Math.min(Math.max(Number(args.limit) || 20, 1), 50),
+    hoverTooltip: args.hoverTooltip !== false,
+  };
+}
+
+/** ui_report 参数归一：prune 布尔、keep 1–200 默认 20。 */
+function normalizeReportArgs(raw) {
+  const args = asRecord(raw);
+  return { ...args, prune: args.prune === true, keep: Math.min(Math.max(Number(args.keep) || 20, 1), 200) };
+}
+
 
 /** `ui_close` / `ui_status` 不受工作区门禁约束：跨工作区切换时它们是唯一的解锁手段。 */
 export function isControlTool(name) {
@@ -1832,4 +1898,12 @@ export function sessionWorkspace(session) {
   return null;
 }
 
-export { RunnerBridge, buildUiTools, buildExecTools, DEFAULT_RUNNER_PATH, PLUGIN_ROOT };
+export {
+  RunnerBridge,
+  buildUiTools,
+  buildExecTools,
+  DEFAULT_RUNNER_PATH,
+  PLUGIN_ROOT,
+  normalizeProbeArgs,
+  normalizeReportArgs,
+};

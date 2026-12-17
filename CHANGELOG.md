@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-17
+
+### 新增
+- **`ui_probe`（DOM 探针）**：按 CSS selector 返回元素的 `text/disabled/title/aria-label/aria-disabled/可见性/坐标/颜色/透明度`，并汇总悬停 tooltip 与 `allInView`；用于「灰置/无说明/半截图」类取证，替代 `exec_ps` 手写 JS。
+- **`ui_report` 支持体积治理**：`prune:true` 删除本次 run 的 HTML 报告（`midscene/` 目录）并只保留最近 `keep` 张截图（默认 20）；返回 `pruned: {bytesBefore, bytesAfter, keptScreenshots}`。
+- **回归入口识别风控**：`scripts/regress/run_all.py` 登录页出现「存在安全风险」时退出码 3（冷却后再来），不再混同为普通失败。
+
+### 修复
+- 报告目录清理在 Windows 上遇占用句柄时 `ENOTEMPTY`：改为带重试的删除，失败则跳过并在下一次 `ui_report` 继续清理。
+- `prune` 后 `reportPath` 返回 null（避免给出已删除的报告路径）。
+
+### 测试
+- `tests/probe.test.mjs`：`normalizeProbeArgs` / `normalizeReportArgs` 边界（limit 1–50、keep 1–200、缺 selector 抛 `E_INVALID_INPUT`）。
+- 工具面断言同步：21 → 22 个（20 UI + 2 命令）。
+
 ## [0.6.1] - 2026-12-17
 
 ### 修复

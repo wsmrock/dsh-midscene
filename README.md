@@ -51,7 +51,7 @@ plugin_manager install_bundle <本目录绝对路径>
 
 > **工作区隔离提醒**：以 `link:` 方式开发时，插件目录就位于工作区内（如 `plugins/dsh-midscene/`）。`link:` 安装**不会**自动把它写进你项目的 `.gitignore`——提交前确认 `<workspace>/.gitignore` 含 `plugins/` 或 `plugins/dsh-midscene/`，避免把插件仓库混进业务仓库；换工作区调用 UI 工具会被 `E_WORKSPACE_MISMATCH` 拒绝（先 `.gitignore` 对齐、再 `ui_close()` 重开）。
 
-插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 20 个工具（18 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
+插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 22 个工具（20 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
 
 > `workspace` 解析顺序：会话 header 的 `cwd` → `ctx.workingDirectory.get(session)` → 配置里的 `workspace` → 宿主 cwd；证据默认落 `<workspace>/_tmp/midscene_run/<runId>/`。
 
@@ -103,7 +103,8 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `ui_assert` | 断言页面满足描述，失败附截图 | `assertion`、`retries` |
 | `ui_query` | 按字段抽取结构化数据 | `demand`、`domIncluded` |
 | `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId；`stats`（调用数/成功率/p95）、`recent`（最近 5 条动作）、`lastVideo`；`activeRecording`，以及 `recordOrphan`（上次录制没收尾时提示视频可能已丢失） | — |
-| `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径；`failures`（失败动作明细）、`video`（录屏文件） | — |
+| `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径；`failures`（失败动作明细）、`video`（录屏文件）；`prune:true` 清理（删 HTML 报告、截图只留 `keep` 张，默认 20） | `prune`、`keep` |
+| `ui_probe` | DOM 探针：按 selector 返回 text/disabled/title/aria-label/可见性/坐标/颜色 + 悬停 tooltip + `allInView`，替代手写 JS 取证 | `selector`、`limit`、`hoverTooltip` |
 | `ui_pipeline` | 跑内置流水线：triage 诊断 / eval golden 评估 / evidence 截图取证 | `pipeline`、`url`、`problem`、`out` 等 |
 | `ui_screenshot` | 截图到指定目录 | `outPath`、`fullPage` |
 | `ui_tabs` | 列出标签页；传下标则切换 | `index` |
@@ -155,7 +156,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 ```
 DSH 宿主进程
  └─ index.js（Host-only 插件，零依赖）
-     ├─ 21 个工具（19 UI + 2 执行）
+├─ 22 个工具（20 UI + 2 执行）
      └─ RunnerBridge（stdio JSON Lines，串行，单 runner）
           └─ runner/bridge.mjs（子进程，cwd=会话工作区，经 DSH_MIDSCENE_WORKSPACE 传入）
                ├─ @midscene/web 的 PlaywrightPageAgent
