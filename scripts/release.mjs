@@ -10,6 +10,7 @@ const noPush = args.includes('--no-push');
 const prerelease = args.includes('--prerelease');
 const explicit = args.includes('--version') ? args[args.indexOf('--version') + 1] : null;
 const bump = explicit ? 'explicit' : args.includes('--major') ? 'major' : args.includes('--minor') ? 'minor' : 'patch';
+const skipBaseline = args.includes('--skip-baseline') || dryRun;
 
 const run = (cmd) => execSync(cmd, { encoding: 'utf8' }).trim();
 const pkgPath = new URL('../package.json', import.meta.url);
@@ -21,6 +22,18 @@ if (run('git status --porcelain')) {
 }
 const branch = run('git rev-parse --abbrev-ref HEAD');
 if (branch !== 'main') console.warn(`提示：当前分支是 ${branch}，通常应从 main 发布。`);
+
+// 站点级回归基线：门禁失败直接中止发布（--skip-baseline 仅供离线调试）
+if (!skipBaseline) {
+  console.log('跑站点级回归基线（3 个参照站点，约 30s）…');
+  try {
+    console.log(run('node baseline/run.mjs'));
+  } catch (err) {
+    console.error('基线门禁失败，发布中止。修复后用 --skip-baseline 仅供离线调试。');
+    console.error(String(err.stdout || err.message).slice(-2000));
+    process.exit(1);
+  }
+}
 
 let lastTag = '';
 try {
