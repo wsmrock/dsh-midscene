@@ -13,3 +13,10 @@
 - 0.6.12：`E_BROWSER_CLOSED` 分类（`runner/lib/errors.mjs` + 单测）+ `retention` 不计入 stats。
 - 0.6.13：`metrics` 行同步过滤 retention；并补 0.6.13 的版本号（合并时漏 bump）。
 - 发布：PR #14/`5d3da21`（0.6.12）、PR #15/`af4fa45` + PR #16（0.6.13）；Release `dsh-midscene-0.6.12.tgz` 130771B、`dsh-midscene-0.6.13.tgz` 130844B。
+
+## §56 0.7.0（2026-12-17 19:51）：站点级回归基线（已发布）
+
+- 三站点门禁：example.com（2 条语言无关断言）、iana.org/help/example-domains、playwright.dev；每站 1 条 query 只记录不判定。
+- 执行器 `baseline/run.mjs`（起 runner→开页→截图→断言→close），产物 `_analysis/midscene/baseline/<ts>/{baseline.json,<site>.png}`；实测 3/3、约 17s。
+- 发布门禁：`release.mjs` 默认跑基线，失败即中止发布。
+- 覆盖：`tests/baseline.test.mjs`（站点数、https、门禁条数、expect 类型、名称唯一）。
