@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-17
+
+### Added
+- `ui_failures` 工具：读取 `_analysis/midscene/failures.jsonl`，按天窗口（默认 7）返回失败总数、按 `errorClass`/`tool` 分组与最近明细。
+- `fixtures/`：4 个自包含静态夹具（表单/表格/状态/标签页），`node scripts/integration.mjs --only fixtures` 覆盖 input/tap/boolean/assert/query 全链路（无外网依赖）。
+- 失败台账：所有失败的工具调用（含被 guard 拦截的 ui_open/ui_login）都会追加一行 JSONL；台账写入失败不影响工具结果。
+
+### Changed
+- 单测 89/89；工具面 25 = 23 UI + 2 命令。
+
 ## [0.6.4] - 2026-12-17
 
 ### Added

@@ -16,6 +16,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { appendFailure, failureRecord, groupFailures, ledgerPath, readFailures } from './lib/ledger.mjs';
 import {
   DEFAULT_BLOCKED_URL_PATTERNS,
   DEFAULT_HTTP_HOSTS,
@@ -493,6 +494,31 @@ function asRecord(value) {
 
 function toErrorPayload(err) {
   return { class: err?.dshClass || err?.name || 'Error', message: String(err?.message || err).slice(0, 600) };
+}
+
+// 失败台账装饰器：工具自身把失败包成 { ok:false } 返回（不抛），所以在出口处记账。
+function withFailureLedger(workspaceOf, tools) {
+  for (const tool of tools) {
+    const exec = tool.execute;
+    tool.execute = async (args) => {
+      const out = await exec(args);
+      try {
+        if (out && out.ok === false) {
+          appendFailure(workspaceOf(), failureRecord({
+            tool: tool.name,
+            runId: out.runId,
+            error: out.error,
+            durationMs: out.durationMs,
+            summary: out.summary,
+          }));
+        }
+      } catch {
+        // 记账失败不影响工具结果
+      }
+      return out;
+    };
+  }
+  return tools;
 }
 
 function buildUiTools(bridge, config) {
@@ -1186,6 +1212,60 @@ function buildUiTools(bridge, config) {
   });
 
   tools.push({
+    name: 'ui_failures',
+    isConcurrencySafe: () => true,
+    description:
+      '失败台账：读取 <workspace>/_analysis/midscene/failures.jsonl，按天窗口（默认 7）返回失败总数、按 errorClass / 工具分组与最近若干条明细。',
+    parameters: compileParameters({
+      days: { type: 'number', description: '窗口天数（1–90，默认 7）。' },
+      limit: { type: 'number', description: '返回明细条数（默认 20）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const ok = asRecord(value).ok;
+        const d = asRecord(value).data ?? {};
+        const classes = Array.isArray(d.byClass) ? d.byClass : [];
+        const tools = Array.isArray(d.byTool) ? d.byTool : [];
+        const recent = Array.isArray(d.recent) ? d.recent : [];
+        return [
+          `ui_failures: ${ok ? 'ok' : 'failed'}`,
+          `window: ${d.days ?? '-'} d  total: ${d.total ?? 0}  file: ${d.path ?? '-'}`,
+          ...(classes.length ? [`by class: ${classes.map((x) => `${x.name}=${x.count}`).join(', ')}`] : []),
+          ...(tools.length ? [`by tool: ${tools.map((x) => `${x.name}=${x.count}`).join(', ')}`] : []),
+          ...recent.map((r) => `recent: ${r.at ?? '-'} ${r.tool} ${r.errorClass} ${r.message}`),
+        ];
+      }),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      try {
+        const args = asRecord(rawArgs);
+        const days = Math.min(Math.max(Number(args.days) || 7, 1), 90);
+        const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 200);
+        const rows = readFailures(bridge.workspace, { days, limit });
+        const groups = groupFailures(rows);
+        return shell({
+          ok: true,
+          runId: null,
+          startedAt,
+          summary: `${rows.length} 条失败记录`,
+          data: {
+            days,
+            total: rows.length,
+            path: ledgerPath(bridge.workspace),
+            byClass: groups.byClass,
+            byTool: groups.byTool,
+            recent: rows.slice(0, 10).map((r) => ({ at: r.at, tool: r.tool, errorClass: r.errorClass, message: r.message })),
+          },
+        });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: '台账读取失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
     name: 'ui_close',
     isConcurrencySafe: () => false,
     description: '关闭浏览器与 Midscene 会话，释放 Chrome 进程。跨工作区被门禁拦住时可直接用它解锁（0.4.2 起 close/status 不受工作区校验）。keepState 预留（当前实现总是关闭）。',
@@ -1425,7 +1505,7 @@ function buildUiTools(bridge, config) {
   };
   tools.push(pipelineTool);
 
-  return tools;
+  return withFailureLedger(() => bridge.workspace, tools);
 }
 
 
@@ -1604,7 +1684,7 @@ function buildExecTools(config, workspace) {
     },
   });
 
-  return tools;
+  return withFailureLedger(() => workspace, tools);
 }
 
 /** 本机/私网地址判定（SSRF 面：默认拒绝，allowPrivateHosts=true 才放行）。 */
@@ -1942,7 +2022,25 @@ export function apply(ctx, config = {}) {
       const url =
         typeof a.url === 'string' && a.url ? a.url : typeof a.loginUrl === 'string' && a.loginUrl ? a.loginUrl : null;
       const current = settingsNow();
-      return blockedUrlReason(url, current.blocked, { allowPrivate: current.allowPrivate }) ?? undefined;
+      const reason = blockedUrlReason(url, current.blocked, { allowPrivate: current.allowPrivate });
+      if (reason) {
+        // guard 拒绝发生在 execute 之前，台账在这里补一笔，保证被拦的尝试也有记录。
+        try {
+          // guard 是同步回调，不能 await workspaceOf；用 session header / 已知 workspace 兜底。
+          let ws = bridge.workspace;
+          try {
+            const got = exec?.agent?.session?.header?.cwd;
+            if (typeof got === 'string' && got) ws = got;
+          } catch {
+            // header 不可用时退到 bridge.workspace
+          }
+          appendFailure(ws, failureRecord({ tool: name, error: { class: 'E_BLOCKED_URL', message: reason } }));
+        } catch {
+          // 记录失败不影响拒绝
+        }
+        return reason;
+      }
+      return undefined;
     });
     if (typeof guardDisposer === 'function') disposers.push(guardDisposer);
   }

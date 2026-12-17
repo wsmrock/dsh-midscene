@@ -33,12 +33,13 @@ test('UI 工具数量与名称固定（防工具面漂移）', () => {
     'ui_login_code',
     'ui_login_state',
     'ui_stats',
+    'ui_failures',
     'ui_close',
     'ui_status',
     'ui_report',
     'ui_pipeline',
   ]);
-  assert.equal(tools.length, 22);
+  assert.equal(tools.length, 23);
 });
 
 test('命令工具仅 exec_ps / exec_http，且无 UI 前缀', () => {
@@ -49,7 +50,7 @@ test('命令工具仅 exec_ps / exec_http，且无 UI 前缀', () => {
   );
 });
 
-test('工具总面 24 个 = 22 UI + 2 命令（与 compatibility.md 一致）', () => {
+test('工具总面 25 个 = 23 UI + 2 命令（与 compatibility.md 一致）', () => {
   const total = buildUiTools(bridgeStub(), CONFIG).length + buildExecTools({ allowedHttpHosts: [], psAllow: [], psForbid: [] }, process.cwd()).length;
-  assert.equal(total, 24);
+  assert.equal(total, 25);
 });

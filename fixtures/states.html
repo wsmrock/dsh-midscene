@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Fixture · 状态</title>
+<style>
+  body{font:15px/1.6 system-ui,sans-serif;margin:32px;max-width:760px}
+  button{padding:8px 16px;margin:0 8px 8px 0}
+  .tip{color:#666;font-size:13px}
+  #secret{background:#fff3bf;padding:2px 6px}
+  .box{border:1px dashed #bbb;padding:12px;margin-top:12px}
+</style>
+</head>
+<body>
+  <h1>状态夹具</h1>
+  <p class="tip">覆盖：disabled 属性、aria-disabled、隐藏元素、慢加载、iframe、shadow DOM。</p>
+
+  <p>
+    <button id="ok" type="button">可用按钮</button>
+    <button id="off" type="button" disabled title="当前账号无权限">禁用按钮</button>
+    <button id="aria-off" type="button" aria-disabled="true">aria 禁用按钮</button>
+  </p>
+  <p>隐藏元素：<span id="secret" hidden>仅 DOM 可见的文本</span></p>
+  <p>慢加载：<span id="slow">加载中…</span></p>
+
+  <div class="box">
+    <div>Shadow DOM：<span id="shadow-host"></span></div>
+  </div>
+
+  <div class="box">
+    <div>iframe：</div>
+    <iframe id="frame" title="内嵌页" style="width:100%;height:90px;border:1px solid #ddd"
+      srcdoc="<body style='font:14px sans-serif;margin:8px'><button id='inner'>iframe 内的按钮</button><span id='inner-result'></span><script>document.getElementById('inner').onclick=()=>{document.getElementById('inner-result').textContent=' 已点击'}</script></body>"></iframe>
+  </div>
+
+  <script>
+    setTimeout(() => { const el = document.getElementById('slow'); if (el) el.textContent = '加载完成'; }, 1200);
+    const host = document.getElementById('shadow-host');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = "<button id='shadow-btn' style='padding:6px 12px'>Shadow 按钮</button> <span id='shadow-out'></span>";
+    root.getElementById('shadow-btn').addEventListener('click', () => {
+      root.getElementById('shadow-out').textContent = 'shadow 已点击';
+    });
+  </script>
+</body>
+</html>

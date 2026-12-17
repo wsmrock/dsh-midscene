@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Fixture · 表单</title>
+<style>
+  body{font:15px/1.6 system-ui,sans-serif;margin:32px;max-width:720px}
+  label{display:block;margin:10px 0 4px;font-weight:600}
+  input,select{padding:6px 8px;min-width:260px}
+  .row{margin:14px 0}
+  button{padding:8px 16px;margin-right:8px}
+  #result{color:#0a7d32;font-weight:600}
+  .err{color:#b3261e}
+</style>
+</head>
+<body>
+  <h1>表单夹具</h1>
+  <p>用于验证 ui_input / ui_tap / ui_boolean / ui_assert 的确定性行为。</p>
+
+  <div class="row">
+    <label for="name">姓名</label>
+    <input id="name" name="name" placeholder="请输入姓名">
+  </div>
+  <div class="row">
+    <label for="password">密码</label>
+    <input id="password" name="password" type="password" placeholder="请输入密码">
+  </div>
+  <div class="row">
+    <label for="region">区域</label>
+    <select id="region" name="region">
+      <option value="">请选择</option>
+      <option value="cn-east">华东</option>
+      <option value="cn-north">华北</option>
+    </select>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="agree"> 我已阅读并同意</label>
+  </div>
+  <div class="row">
+    <button id="submit" type="button">提交</button>
+    <button id="reset" type="button">重置</button>
+    <button id="disabled" type="button" disabled>不可用按钮</button>
+  </div>
+  <p id="result" hidden></p>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $('submit').addEventListener('click', () => {
+      const name = $('name').value.trim();
+      const pwd = $('password').value;
+      const region = $('region').value;
+      const out = $('result');
+      out.className = '';
+      if (!name) { out.hidden = false; out.className = 'err'; out.textContent = '姓名不能为空'; return; }
+      if (!pwd) { out.hidden = false; out.className = 'err'; out.textContent = '密码不能为空'; return; }
+      if (!region) { out.hidden = false; out.className = 'err'; out.textContent = '请选择区域'; return; }
+      if (!$('agree').checked) { out.hidden = false; out.className = 'err'; out.textContent = '请先勾选同意'; return; }
+      out.hidden = false;
+      out.textContent = `提交成功：${name} / ${region} / ${pwd.length} 位密码`;
+    });
+    $('reset').addEventListener('click', () => {
+      $('name').value = ''; $('password').value = ''; $('region').value = ''; $('agree').checked = false;
+      $('result').hidden = true; $('result').textContent = '';
+    });
+  </script>
+</body>
+</html>

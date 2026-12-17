@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Fixture · 表格</title>
+<style>
+  body{font:15px/1.6 system-ui,sans-serif;margin:32px;max-width:860px}
+  table{border-collapse:collapse;width:100%}
+  th,td{border:1px solid #d0d7de;padding:8px 10px;text-align:left}
+  thead{background:#f6f8fa}
+  .toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+  .toolbar input{padding:6px 8px}
+  .tag{padding:2px 8px;border-radius:10px;background:#eef;font-size:12px}
+  .tag.gray{background:#eee;color:#666}
+</style>
+</head>
+<body>
+  <h1>表格夹具</h1>
+  <div class="toolbar">
+    <input id="filter" placeholder="按名称过滤">
+    <button id="refresh" type="button">刷新</button>
+    <span class="tag">共 <span id="count">4</span> 项</span>
+  </div>
+  <table id="grid">
+    <thead><tr><th>名称</th><th>状态</th><th>延迟(ms)</th></tr></thead>
+    <tbody id="rows">
+      <tr><td>open</td><td><span class="tag">ok</span></td><td>2266</td></tr>
+      <tr><td>query</td><td><span class="tag">ok</span></td><td>3035</td></tr>
+      <tr><td>record</td><td><span class="tag gray">skip</span></td><td>-</td></tr>
+      <tr><td>assert</td><td><span class="tag">ok</span></td><td>3490</td></tr>
+    </tbody>
+  </table>
+  <script>
+    const rows = [...document.querySelectorAll('#rows tr')];
+    const input = document.getElementById('filter');
+    const count = document.getElementById('count');
+    input.addEventListener('input', () => {
+      const q = input.value.trim();
+      let n = 0;
+      for (const row of rows) {
+        const hit = !q || row.cells[0].textContent.includes(q);
+        row.hidden = !hit;
+        if (hit) n += 1;
+      }
+      count.textContent = String(n);
+    });
+    document.getElementById('refresh').addEventListener('click', () => {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+    });
+  </script>
+</body>
+</html>
