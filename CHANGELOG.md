@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-17
+
+### 修复
+
+- 发布包补齐 `fixtures/`：README 提到用 `node scripts/integration.mjs --only fixtures` 离线验证，但 `files` 白名单漏了该目录，npm 包和 Release 附件里都没有夹具。
+
 ## [0.6.5] - 2026-12-17
 
 ### Added
