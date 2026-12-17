@@ -17,6 +17,7 @@
 ```bash
 node scripts/ci.mjs        # 语法 + 单测 + 包清单 + workflow + 发布内容自检
 node scripts/check-pack.mjs # 单独跑发布内容自检
+node scripts/bench.mjs --runs 3  # 性能冒烟：open/act/assert 的 p50/p95，异常变慢就别发
 ```
 
 ## 2. 版本语义（2026-12-16 起，替代旧规则）

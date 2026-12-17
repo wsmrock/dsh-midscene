@@ -39,6 +39,26 @@ test('summarize 统计全失败与未知 tool', () => {
   assert.equal(s.p95ms, 7);
 });
 
+test('summarize 把缺省 ok 的 retention 记录计为成功', () => {
+  const rows = [
+    { tool: 'open', ok: true, latencyMs: 5 },
+    { tool: 'retention', stripped: 2, removed: 1 },
+  ];
+  const s = summarize(rows);
+  assert.equal(s.calls, 2);
+  assert.equal(s.ok, 2);
+  assert.equal(s.fail, 0);
+  assert.equal(s.okRate, 1);
+});
+
+test('failureRows 忽略 retention 记录', () => {
+  const rows = [
+    { tool: 'retention', stripped: 1 },
+    { tool: 'act', ok: false, error: { class: 'E_ACT_FAILED', message: 'x' } },
+  ];
+  assert.equal(failureRows(rows).length, 1);
+});
+
 test('recentActions 取末尾并倒序，字段裁剪', () => {
   const rows = [
     { seq: 1, tool: 'open', ok: true, latencyMs: 10, screenshot: '/big.png' },

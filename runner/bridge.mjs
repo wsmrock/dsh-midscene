@@ -91,7 +91,7 @@ function pruneRuns() {
     }
     for (const dir of plan.remove) rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     if (plan.strip.length || plan.remove.length) {
-      logAction({ tool: "retention", stripped: plan.strip.length, removed: plan.remove.length, maxRuns: cfg.maxRuns, maxMB: cfg.maxMB });
+      logAction({ tool: "retention", ok: true, stripped: plan.strip.length, removed: plan.remove.length, maxRuns: cfg.maxRuns, maxMB: cfg.maxMB });
     }
   } catch {}
 }
@@ -540,6 +540,16 @@ async function handle(cmd, args = {}) {
       }
       const png = await shot("act").catch(() => null);
       assertNotBlocked();
+      if (failure) {
+        const message = String(failure.message || failure);
+        const cls = /planning-cycle-limit/i.test(message)
+          ? "E_ACT_STUCK"
+          : /timeout|timed out/i.test(message)
+            ? "E_ACT_TIMEOUT"
+            : "E_ACT_FAILED";
+        failure.__class = failure.__class || cls;
+        failure.message = `${message}（建议改用 ui_tap/ui_input 做单步点击/输入，或把目标拆成更小的步骤）`;
+      }
       logAction({
         tool: "act",
         prompt: args.prompt || "(back)",
@@ -547,7 +557,7 @@ async function handle(cmd, args = {}) {
         latencyMs: Date.now() - t0,
         ok: !failure,
         retried,
-        error: failure ? String(failure.message || failure) : undefined,
+        error: failure ? { class: failure.__class, message: String(failure.message || failure).slice(0, 300) } : undefined,
         screenshot: png,
       });
       if (failure) throw failure;
@@ -678,9 +688,11 @@ async function handle(cmd, args = {}) {
         }
       }
       const png = await shot("assert-fail");
-      logAction({ tool: "assert", prompt: args.prompt, latencyMs: Date.now() - t0, ok: false, screenshot: png, error: String(lastErr?.message || lastErr) });
-      const e = new Error(String(lastErr?.message || lastErr));
-      e.__class = "E_ASSERT_FAILED";
+      const message = String(lastErr?.message || lastErr);
+      const cls = /timeout|timed out/i.test(message) ? "E_ASSERT_TIMEOUT" : "E_ASSERT_FAILED";
+      logAction({ tool: "assert", prompt: args.prompt, latencyMs: Date.now() - t0, ok: false, screenshot: png, error: { class: cls, message: message.slice(0, 300) } });
+      const e = new Error(message);
+      e.__class = cls;
       throw e;
     }
     case "query": {

@@ -614,7 +614,7 @@ function buildUiTools(bridge, config) {
     guidance: {
       section: 'tools-midscene-ui',
       order: 'TOOL_COMPUTER_USE',
-      text: 'dsh-midscene（ui_* 工具）：先 ui_open 打开页面；单步点击/输入用 ui_tap/ui_input（快且确定），多步流程用 ui_act；是/否判断用 ui_boolean，断言用 ui_assert，取结构化数据用 ui_query；证据截图与报告落 _tmp/midscene_run/<runId>/。遇到灰置/禁用项不要反复硬点，改用 exec_ps 跑 DOM 探针取属性。',
+      text: 'dsh-midscene（ui_* 工具）：先 ui_open 打开页面。单步点击/输入一律用 ui_tap/ui_input（p50 约 6s，最确定），只有确实需要“看一步再决定下一步”的多步流程才用 ui_act（p50 约 9s、p95 约 25s，可能一次不做完）；是/否判断用 ui_boolean，断言用 ui_assert，取结构化数据用 ui_query。证据截图与报告落 _tmp/midscene_run/<runId>/。遇到灰置/禁用项不要反复硬点，改用 exec_ps 跑 DOM 探针取属性。',
     },
   });
 
