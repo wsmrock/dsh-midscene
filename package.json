@@ -1,6 +1,6 @@
 {
   "name": "dsh-midscene",
-  "version": "0.6.13",
+  "version": "0.7.0",
   "description": "DeepSeek Harness 插件：用自然语言看屏、操作与断言浏览器（Playwright + Midscene），附只读命令与接口核对工具。",
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "test:integration": "node scripts/integration.mjs",
     "stats": "node scripts/stats.mjs",
     "release": "node scripts/release.mjs",
-    "secure:env": "node scripts/secure-env.mjs"
+    "secure:env": "node scripts/secure-env.mjs",
+    "baseline": "node baseline/run.mjs"
   },
   "main": "index.js",
   "exports": {
@@ -44,7 +45,8 @@
     "NOTICE",
     "CHANGELOG.md",
     "index.d.ts",
-    "fixtures"
+    "fixtures",
+    "baseline/"
   ],
   "dsh": {
     "manifestVersion": 1,

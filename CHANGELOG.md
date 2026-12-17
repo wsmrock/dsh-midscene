@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+### 新增
+
+- **站点级回归基线**（`baseline/`）：example.com / iana.org/help/example-domains / playwright.dev 三站点，每站 2 条门禁断言 + 1 条只记录查询；`npm run baseline` 产出 `_analysis/midscene/baseline/<ts>/baseline.json` 与截图。
+- `release.mjs` 默认先跑基线，门禁失败中止发布（`--skip-baseline` 仅离线调试）；基线配置有结构单测。
+
+### 修复
+
+- 基线断言与语言无关：example.com 会返回 IANA 多语言说明页，英文标题断言会误报。
+
+
 ## [0.6.13] - 2026-12-17
 
 ### 修复

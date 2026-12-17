@@ -183,6 +183,18 @@ DSH 宿主进程
 
 0.6.0 起另有三条最小权限约束：**子进程环境白名单**（只透传 PATH/TEMP 等运行必需项与 `MIDSCENE_*`，不再继承宿主全部 env）、**输入打码**（`ui_input` 命中密码/密钥语义或 `sensitive:true` 时不回显明文）、**上传白名单**（`ui_upload` 默认禁止，`uploadHosts` 显式放行目标站点）。
 
+## 站点级回归基线（发布门禁）
+
+基线是「发布前必须全绿」的三站点断言集：example.com（IANA 多语言说明页）、iana.org/help/example-domains、playwright.dev。每个站点有 2 条门禁检查（assert/boolean）+ 1 条只记录的 query。
+
+`ash
+npm run baseline          # 约 30s，报告落 _analysis/midscene/baseline/<时间戳>/baseline.json
+node baseline/run.mjs --headed   # 看屏幕调试
+`
+
+- 门禁失败退出码 1；scripts/release.mjs 默认先跑基线，失败直接中止发布（--skip-baseline 仅供离线调试）。
+- 断言必须与语言/版权年份无关：xample.com 会按语言返回 IANA 多语言页，不要断言英文标题。
+
 ## 开发
 
 ```bash
