@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-17
+
+### 修复
+
+- `ui_status` 的 metrics 行同样过滤 retention 清理事件（0.6.12 只过滤了 stats 行，metrics 仍显示 `1 calls / p50 -ms`）。
+
+
 ## [0.6.12] - 2026-12-17
 
 ### 修复

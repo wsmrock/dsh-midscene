@@ -321,6 +321,7 @@ function percentile(values, p) {
 }
 
 function aggregateStats(rows) {
+  rows = rows.filter((r) => (r.tool || "unknown") !== "retention");
   const calls = rows.length;
   const ok = rows.filter((r) => r.ok === true).length;
   const lat = rows.map((r) => r.latencyMs).filter((n) => Number.isFinite(n));
