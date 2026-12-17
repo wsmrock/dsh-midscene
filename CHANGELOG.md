@@ -11,6 +11,7 @@
 - 失败口径统一：`actions.jsonl` 里缺省 `ok` 的记录（如 `retention` 清理事件）不再被算作失败；失败只认 `ok === false`，保留策略事件改为显式 `ok: true`。
 - 错误分类补齐：`ui_act` 失败按原因记为 `E_ACT_STUCK`（规划循环上限）/`E_ACT_TIMEOUT`/`E_ACT_FAILED`，`ui_assert` 失败记为 `E_ASSERT_FAILED`/`E_ASSERT_TIMEOUT`，失败明细的 `error` 统一为 `{ class, message }` 对象（此前 assert 是裸字符串，统计里落成 unknown）。
 - `ui_act` 失败消息附带处置建议（改用 `ui_tap`/`ui_input` 或拆小步），避免 Agent 在无法完成的自由动作上反复重试。
+- `ui_assert` 失败消息附带「当前页面可见文本摘要」（240 字内，折叠空白），Agent 可据此改写断言措辞而不是盲猜；`digestText` 抽到 `lib/actions.mjs` 并有单测。
 
 ### 文档
 
@@ -19,7 +20,7 @@
 
 ### 测试
 
-- 单测 99 条（新增 retention 记录口径 2 条）。
+- 单测 100 条（新增 retention 记录口径 2 条、`digestText` 1 条）。
 
 ## [0.6.9] - 2026-12-17
 

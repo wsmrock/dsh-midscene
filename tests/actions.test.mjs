@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { failureRows, parseActions, recentActions, summarize } from '../lib/actions.mjs';
+import { digestText, failureRows, parseActions, recentActions, summarize } from '../lib/actions.mjs';
 
 test('parseActions 跳过坏行与空行', () => {
   const text = [
@@ -87,4 +87,12 @@ test('failureRows 兼容 error 为字符串的旧记录', () => {
   const [f] = failureRows(rows);
   assert.equal(f.errorClass, null);
   assert.equal(f.message, 'assert failed: not found');
+});
+
+test('digestText 折叠空白并按上限截断', () => {
+  assert.equal(digestText('  a\n\n  b\tc  '), 'a b c');
+  assert.equal(digestText(''), '');
+  const long = digestText('x'.repeat(500), 10);
+  assert.equal(long, `${'x'.repeat(10)}…`);
+  assert.equal(digestText('中文 页面', 4), '中文 页…');
 });

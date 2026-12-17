@@ -27,7 +27,7 @@ function inputSummary(args) {
 }
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
-import { failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
+import { digestText, failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
 import { listRuns, parseRetention, planPrune } from "./lib/retention.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -690,8 +690,14 @@ async function handle(cmd, args = {}) {
       const png = await shot("assert-fail");
       const message = String(lastErr?.message || lastErr);
       const cls = /timeout|timed out/i.test(message) ? "E_ASSERT_TIMEOUT" : "E_ASSERT_FAILED";
-      logAction({ tool: "assert", prompt: args.prompt, latencyMs: Date.now() - t0, ok: false, screenshot: png, error: { class: cls, message: message.slice(0, 300) } });
-      const e = new Error(message);
+      // 断言失败时附一段页面可见文本，Agent 可据此改写断言而不是盲猜
+      const pageText = digestText(
+        await state.page.evaluate(() => document.body?.innerText ?? "").catch(() => ""),
+        240,
+      );
+      const detail = pageText ? `${message}\n当前页面可见文本摘要（供改写断言参考）：${pageText}` : message;
+      logAction({ tool: "assert", prompt: args.prompt, latencyMs: Date.now() - t0, ok: false, screenshot: png, error: { class: cls, message: detail.slice(0, 400) } });
+      const e = new Error(detail);
       e.__class = cls;
       throw e;
     }
