@@ -522,13 +522,22 @@ async function handle(cmd, args = {}) {
       let failure = null;
       if (args.back) summary = await agent.back();
       else {
-        const opts = { deepThink: !!args.deepThink, deepLocate: !!args.deepLocate };
+        // 用 abortSignal 给 act 加硬超时：尾部 40s+ 的案例会在这里被截断，而不是拖到宿主超时
+        const budget = Number(args.timeoutMs)
+          ? Math.max(5000, Number(args.timeoutMs) - 10000) // 比宿主超时早 10s 收口，避免外层先断
+          : Math.max(5000, Number(args.timeout) || Number(process.env.DSH_MIDSCENE_ACT_TIMEOUT_MS) || 60000);
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), budget);
+        const opts = { deepThink: !!args.deepThink, deepLocate: !!args.deepLocate, abortSignal: ctrl.signal };
         try {
           summary = await agent.act(args.prompt, opts);
         } catch (e) {
           failure = e;
+        } finally {
+          clearTimeout(timer);
         }
-        if (actNeedsReplan(failure, summary)) {
+        const abortLike = /abort|timed? ?out/i.test(String(failure?.message || failure?.name || ""));
+        if (actNeedsReplan(failure, summary) && !abortLike) {
           retried = true;
           try {
             summary = await agent.act(buildContextHint(await pageState(), args.prompt), opts);
@@ -544,11 +553,15 @@ async function handle(cmd, args = {}) {
         const message = String(failure.message || failure);
         const cls = /planning-cycle-limit/i.test(message)
           ? "E_ACT_STUCK"
-          : /timeout|timed out/i.test(message)
+          : /timeout|timed out|abort/i.test(message) || String(failure?.name || "").includes("Abort")
             ? "E_ACT_TIMEOUT"
             : "E_ACT_FAILED";
         failure.__class = failure.__class || cls;
-        failure.message = `${message}（建议改用 ui_tap/ui_input 做单步点击/输入，或把目标拆成更小的步骤）`;
+        const friendly = cls === "E_ACT_TIMEOUT"
+          ? `动作超时已中止（预算 ${Math.max(5, Math.round((Number(args.timeoutMs) ? Number(args.timeoutMs) - 10000 : 60000) / 1000))}s）`
+          : message;
+        failure.message = `${friendly}（建议改用 ui_tap/ui_input 做单步点击/输入，或把目标拆成更小的步骤）`;
+        failure.__logged = true;
       }
       logAction({
         tool: "act",
@@ -699,6 +712,7 @@ async function handle(cmd, args = {}) {
       logAction({ tool: "assert", prompt: args.prompt, latencyMs: Date.now() - t0, ok: false, screenshot: png, error: { class: cls, message: detail.slice(0, 400) } });
       const e = new Error(detail);
       e.__class = cls;
+      e.__logged = true;
       throw e;
     }
     case "query": {
@@ -939,6 +953,7 @@ async function handle(cmd, args = {}) {
         if (problem) {
           const e = new Error(problem.message);
           e.__class = problem.class;
+          e.__logged = true;
           throw e;
         }
         return { videoFile: video, pageUrl: stopUrl };
@@ -1129,7 +1144,7 @@ async function handleLine(s) {
       cls = "E_ACT_STUCK";
       msg += " | 提示：目标可能是灰置/不可交互元素，或提示词无法落到可操作元素；建议改用 ui_query/ui_screenshot 取证，或直接 ui_open 深链接。";
     }
-    if (req.cmd && req.cmd !== "status" && req.cmd !== "report") {
+    if (!err.__logged && req.cmd && req.cmd !== "status" && req.cmd !== "report") {
       logAction({ tool: req.cmd, ok: false, error: { class: cls, message: msg } });
     }
     process.stdout.write(
