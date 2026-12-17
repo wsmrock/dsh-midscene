@@ -53,7 +53,7 @@ for (const file of SYNTAX_FILES) {
   const problems = [];
   if (!pkg.dsh?.bundle?.patch) problems.push('缺少 dsh.bundle.patch');
   if (!pkg.exports?.['./cordis.patch.yml']) problems.push('缺少 cordis.patch.yml 导出');
-  const required = ['index.js', 'client.js', 'index.d.ts', 'cordis.patch.yml', 'runner/bridge.mjs', 'runner/model-verify.mjs', 'runner/package.json', 'pipelines', 'scripts', 'lib', 'docs', 'locale', 'assets', 'README.md', 'README.en.md'];
+  const required = ['index.js', 'client.js', 'index.d.ts', 'cordis.patch.yml', 'runner/bridge.mjs', 'runner/model-verify.mjs', 'runner/package.json', 'pipelines', 'scripts', 'lib', 'docs', 'locale', 'assets', 'README.md', 'README.en.md', 'fixtures'];
   const missing = required.filter((entry) => !pkg.files?.includes(entry));
   if (missing.length > 0) problems.push(`files 白名单缺少 ${missing.join(',')}`);
   if ((pkg.files ?? []).some((entry) => String(entry).includes('node_modules'))) problems.push('files 不应包含 node_modules');
@@ -79,6 +79,13 @@ for (const file of SYNTAX_FILES) {
   } else {
     results.push({ name: 'workflow (静态)', ok: problems.length === 0, ms: 0, detail: problems.length ? problems.join('；') : '未装 actionlint，仅做关键字检查' });
   }
+}
+
+// 5) 发布内容自检（npm pack --dry-run 清单）
+{
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-pack.mjs')], { encoding: 'utf8', cwd: ROOT });
+  const out = ((r.stdout || '') + (r.stderr || '')).trim();
+  results.push({ name: 'pack content', ok: r.status === 0, ms: 0, detail: out });
 }
 
 let failed = 0;

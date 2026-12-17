@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-17
+
+### 工程
+
+- CI 增加「发布内容自检」`node scripts/check-pack.mjs`：用 `npm pack --dry-run --json` 的真实清单对照必含清单（含 `fixtures/` 四个夹具、`lib/policy.mjs`、`runner/bridge.mjs` 等 19 项），并拦截 `node_modules/`、`_tmp/`、`.git/` 夹带与空文件；本地 `npm run ci` 同步该步骤（9/9）。
+- 针对 0.6.5 漏 `fixtures/` 的事故补了单测（`tests/pack.test.mjs`，4 例）；实证：把 `fixtures` 从 `files` 移除后 `check-pack` 返回 1 并列出 4 个缺失文件。
+
 ## [0.6.6] - 2026-12-17
 
 ### 修复
