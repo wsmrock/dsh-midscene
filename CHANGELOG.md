@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-17
+
+### 新增
+
+- 运行目录保留策略：`runRetention`（Config，默认 `{ maxRuns: 50, maxMB: 500 }`，可用 `DSH_MIDSCENE_RUN_RETENTION` 覆盖）。超出 `maxRuns` 的旧 run 只瘦身（删 `midscene/`、`screenshots/`、视频，保留 `actions.jsonl`），总体积超 `maxMB` 时从最旧整删；当前 run 永不删。实现见 `runner/lib/retention.mjs`，每次 `ensureRun()` 触发。
+- `ui_stats` 增加 `disk` 字段与渲染行：`disk: N runs X MB (retention: 最近 N 个 / ≤M MB)`。
+- `ui_record stop` 一致性校验：视频不存在/0 字节返回 `E_RECORD_MISSING`；传 `expectUrl` 且停录页面不匹配返回 `E_RECORD_MISMATCH`（消息内含视频路径，视频保留）。
+- 浏览器通道可配：`DSH_MIDSCENE_CHROME_CHANNEL=chrome|msedge|chromium`（2026-12-17 实测 Edge 可用），`channel` 传入 `launch`。
+
+### 文档
+
+- 新增 `docs/compatibility.md`：已验证/未验证矩阵（Chrome/Edge/无头、Firefox/WebKit 不支持、macOS/Linux 未验证、CDP 接管未验证、engines.dsh 范围）与复发排查步骤。
+- README 配置表补 `runRetention`、`DSH_MIDSCENE_CHROME_CHANNEL`、`DSH_MIDSCENE_RUN_RETENTION`；「已知限制」补浏览器范围、`ui_record` 顺序与 stop 校验、保留策略行为。
+
+### 测试
+
+- 新增 `tests/retention.test.mjs`（4 例：`parseRetention` 容错与 clamp、`planPrune` 瘦身/整删/保护当前 run、`listRuns` 命名过滤）；单测 97/97。
+- 实测：造 5 个 2020 年假 run 后 `maxRuns=2` 时仅保留 `actions.jsonl`（3B）；`record stop` 的 mismatch 消息给出真实视频路径（104046B）；Edge 通道 open+screenshot 通过。
+
 ## [0.6.7] - 2026-12-17
 
 ### 工程
