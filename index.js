@@ -501,6 +501,8 @@ function buildUiTools(bridge, config) {
     const value = config.blockedUrlPatterns;
     return patternList(Array.isArray(value) && value.length > 0 ? value : DEFAULT_BLOCKED);
   };
+  // 跨进程只能传字符串：RegExp 经 JSON 会变成 {}，runner 收到后再 new RegExp 就成了 /[object Object]/。
+  const blockedSourcesNow = () => blockedNow().map((re) => (re instanceof RegExp ? re.source : String(re)));
   const allowPrivateNow = () => config.allowPrivateHosts === true;
   const tools = [];
 
@@ -534,7 +536,7 @@ function buildUiTools(bridge, config) {
       const args = asRecord(rawArgs);
       const startedAt = Date.now();
       try {
-        const data = await bridge.call('open', { ...args, blockedUrlPatterns: blockedNow() });
+        const data = await bridge.call('open', { ...args, blockedUrlPatterns: blockedSourcesNow() });
         return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: `已打开 ${data.url}`, screenshot: data.screenshot ?? null });
       } catch (err) {
         return shell({ ok: false, data: null, startedAt, summary: 'open 失败', error: toErrorPayload(err) });
@@ -978,7 +980,7 @@ function buildUiTools(bridge, config) {
       try {
         const data = await bridge.call(
           'login',
-          { ...creds, loginUrl: args.loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns: blockedNow() },
+          { ...creds, loginUrl: args.loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns: blockedSourcesNow() },
           130000,
         );
         return shell({

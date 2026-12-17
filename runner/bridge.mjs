@@ -9,6 +9,7 @@
  */
 import { chromium } from "playwright";
 import { PlaywrightPageAgent } from "@midscene/web/playwright";
+import { postBlockedReason } from "../lib/policy.mjs";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -197,12 +198,19 @@ async function ensureBrowser(args = {}) {
     throw err;
   }
   state.blocked = blocked;
-  await state.context.route("**/*", (route) => {
-    const url = route.request().url();
-    if (state.blocked.some((re) => re.test(url))) return route.abort();
-    return route.continue();
-  });
+  // 不注册 route 拦截：本机 Chrome 159 + Playwright 下，任何 context.route() 都会让主文档导航
+  // 直接 net::ERR_FAILED（2026-12-17 实测，全局与逐正则均复现）。改为「事前 guard + 事后 URL 校验」。
   state.page = state.context.pages()[0] || (await state.context.newPage());
+}
+
+/** 事后阻断校验：动作/导航完成后若落在阻断 URL，立即报错并关闭页面，避免继续交互。 */
+function assertNotBlocked() {
+  const url = state.page?.url?.() ?? "";
+  const reason = postBlockedReason(url, state.blocked);
+  if (!reason) return;
+  const e = new Error(reason);
+  e.__class = "E_BLOCKED_URL";
+  throw e;
 }
 
 async function ensureAgent() {
@@ -333,6 +341,7 @@ async function handle(cmd, args = {}) {
         await state.page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30000 });
         await state.page.waitForLoadState("networkidle").catch(() => {});
         await state.page.waitForTimeout(800);
+        assertNotBlocked();
         const png = await shot("open");
         logAction({ tool: "open", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
         return { url: state.page.url(), title: await state.page.title(), screenshot: png, runId: state.runId };
@@ -369,6 +378,7 @@ async function handle(cmd, args = {}) {
         }
       }
       const png = await shot("act").catch(() => null);
+      assertNotBlocked();
       logAction({
         tool: "act",
         prompt: args.prompt || "(back)",
@@ -393,6 +403,7 @@ async function handle(cmd, args = {}) {
       const agent = await ensureAgent();
       const t0 = Date.now();
       await agent.tap(args.prompt, { deepLocate: args.deepLocate !== false });
+      assertNotBlocked();
       const png = await shot("tap");
       logAction({ tool: "tap", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
       return { summary: `已点击：${args.prompt}`, url: state.page.url(), screenshot: png, reportPath: reportPath() };
@@ -407,6 +418,7 @@ async function handle(cmd, args = {}) {
       const t0 = Date.now();
       // v1.20 的正式签名是 input(locatePrompt, { value })，两参形式是已弃用重载（会颠倒参数）
       await agent.input(args.prompt, { value: args.value });
+      assertNotBlocked();
       const png = await shot("input");
       logAction({ tool: "input", prompt: args.prompt, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
       return { summary: inputSummary(args), url: state.page.url(), screenshot: png, reportPath: reportPath() };

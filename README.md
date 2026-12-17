@@ -49,6 +49,8 @@ plugin_manager install_bundle <本目录绝对路径>
 
 > 日常使用请装 GitHub Release 里的 `dsh-midscene-<版本>.tgz`；`link:` 指向开发目录，仓库移动/重命名/换机即失效。
 
+> **工作区隔离提醒**：以 `link:` 方式开发时，插件目录就位于工作区内（如 `plugins/dsh-midscene/`）。`link:` 安装**不会**自动把它写进你项目的 `.gitignore`——提交前确认 `<workspace>/.gitignore` 含 `plugins/` 或 `plugins/dsh-midscene/`，避免把插件仓库混进业务仓库；换工作区调用 UI 工具会被 `E_WORKSPACE_MISMATCH` 拒绝（先 `.gitignore` 对齐、再 `ui_close()` 重开）。
+
 插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 20 个工具（18 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
 
 > `workspace` 解析顺序：会话 header 的 `cwd` → `ctx.workingDirectory.get(session)` → 配置里的 `workspace` → 宿主 cwd；证据默认落 `<workspace>/_tmp/midscene_run/<runId>/`。
