@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-17
+
+### Added
+- `ui_stats` 工具：聚合 `_analysis/midscene/runs/*-` 下最近 N 天（默认 7）的 `actions.jsonl`，返回调用数、失败率、p50/p95 延迟与按工具分布；`save:true` 写 `_analysis/midscene/stats.json`。
+- `ui_status` 新增当前 run 的 `metrics` 行（calls / okRate / p50 / p95）。
+
+### Changed
+- runner `status` 返回 `runStats` 聚合；`stats` 命令在 runner 内完成（无额外依赖）。
+
 ## [0.6.3] - 2026-12-17
 
 ### 新增

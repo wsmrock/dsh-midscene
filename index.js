@@ -1151,6 +1151,41 @@ function buildUiTools(bridge, config) {
 
 
   tools.push({
+    name: 'ui_stats',
+    isConcurrencySafe: () => true,
+    description:
+      '运行统计：聚合同一工作区最近 N 天（默认 7）的 actions.jsonl，返回调用数、ok/失败率、p50/p95 耗时与按工具分布；save:true 时写 _analysis/midscene/stats.json。',
+    parameters: compileParameters({
+      days: { type: 'number', description: '统计窗口（天，1–90，默认 7）。' },
+      save: { type: 'boolean', description: '是否把结果写入 _analysis/midscene/stats.json（默认 false）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const ok = asRecord(value).ok;
+        const d = asRecord(value).data ?? {};
+        const byTool = Array.isArray(d.byTool) ? d.byTool : [];
+        return [
+          `ui_stats: ${ok ? 'ok' : 'failed'}`,
+          `window: ${d.days ?? '-'} d  runs: ${d.runs ?? 0}  calls: ${d.calls ?? 0}  fail: ${d.fail ?? 0} (${d.failRate == null ? '-' : (d.failRate * 100).toFixed(1) + '%'})`,
+          `latency: p50 ${d.p50 ?? '-'}ms  p95 ${d.p95 ?? '-'}ms`,
+          ...byTool.map((t) => `tool ${t.tool}: ${t.calls} calls, fail ${t.fail}, avg ${t.avgMs ?? '-'}ms`),
+          ...(d.savedPath ? [`saved: ${d.savedPath}`] : []),
+        ];
+      }),
+    },
+    async execute(rawArgs) {
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('stats', asRecord(rawArgs));
+        return shell({ ok: true, data, startedAt, summary: `${data.calls ?? 0} 次调用，失败 ${data.fail ?? 0}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'stats 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
     name: 'ui_close',
     isConcurrencySafe: () => false,
     description: '关闭浏览器与 Midscene 会话，释放 Chrome 进程。跨工作区被门禁拦住时可直接用它解锁（0.4.2 起 close/status 不受工作区校验）。keepState 预留（当前实现总是关闭）。',
@@ -1189,6 +1224,7 @@ function buildUiTools(bridge, config) {
           `runId: ${asRecord(value).runId ?? d?.runId ?? '-'}`,
           `runDir: ${d?.runDir ?? '-'}`,
           ...(d?.stats ? [`stats: ${d.stats.calls} calls, ok ${Math.round((d.stats.okRate ?? 0) * 100)}%, p95 ${d.stats.p95ms}ms, fail ${d.stats.fail}`] : []),
+          ...(d?.runStats ? [`metrics: ${d.runStats.calls} calls, okRate ${d.runStats.failRate == null ? '-' : Math.round((1 - d.runStats.failRate) * 100) + '%'}, p50 ${d.runStats.p50 ?? '-'}ms, p95 ${d.runStats.p95 ?? '-'}ms`] : []),
           ...(Array.isArray(d?.recent) ? d.recent.map((r) => `recent: #${r.seq ?? '-'} ${r.tool} ${r.ok ? 'ok' : 'fail'}${r.latencyMs != null ? ` ${r.latencyMs}ms` : ''}${r.errorClass ? ` ${r.errorClass}` : ''}`) : []),
           ...(d?.lastVideo ? [`video: ${d.lastVideo}`] : []),
           ...(d?.activeRecording ? ['recording: on'] : []),

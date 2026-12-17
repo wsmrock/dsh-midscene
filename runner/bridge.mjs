@@ -280,6 +280,55 @@ function netSummary() {
   };
 }
 
+function currentActionsFor(file) {
+  try {
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => { try { return JSON.parse(line); } catch { return null; } })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function percentile(values, p) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx];
+}
+
+function aggregateStats(rows) {
+  const calls = rows.length;
+  const ok = rows.filter((r) => r.ok === true).length;
+  const lat = rows.map((r) => r.latencyMs).filter((n) => Number.isFinite(n));
+  const byTool = new Map();
+  for (const r of rows) {
+    const key = r.tool || "unknown";
+    const item = byTool.get(key) || { tool: key, calls: 0, fail: 0, lat: [] };
+    item.calls += 1;
+    if (r.ok !== true) item.fail += 1;
+    if (Number.isFinite(r.latencyMs)) item.lat.push(r.latencyMs);
+    byTool.set(key, item);
+  }
+  const tools = [...byTool.values()].map((t) => ({
+    tool: t.tool,
+    calls: t.calls,
+    fail: t.fail,
+    avgMs: t.lat.length ? Math.round(t.lat.reduce((a, b) => a + b, 0) / t.lat.length) : null,
+  }));
+  return {
+    calls,
+    ok,
+    fail: calls - ok,
+    failRate: calls ? Number(((calls - ok) / calls).toFixed(4)) : null,
+    p50: percentile(lat, 50),
+    p95: percentile(lat, 95),
+    byTool: tools.sort((a, b) => b.calls - a.calls).slice(0, 10),
+  };
+}
+
 async function pageState() {
   try {
     const text = await state.page.evaluate(() => document.body?.innerText?.slice(0, 2000) ?? "");
@@ -357,6 +406,7 @@ async function handle(cmd, args = {}) {
       loadModelEnv(ENV_PATH);
       const rows = currentActions();
       const stats = summarize(rows);
+      const runStats = aggregateStats(rows);
       const stale = state.recordDir ? null : orphanRecord(state.runDir, state.runId);
       return {
         runId: state.runId,
@@ -370,6 +420,7 @@ async function handle(cmd, args = {}) {
         pageUrl: state.page ? state.page.url() : null,
         runDir: state.runDir,
         stats: { calls: stats.calls, okRate: stats.okRate, p95ms: stats.p95ms, fail: stats.fail },
+        runStats,
         recent: recentActions(rows, 5),
         lastVideo: state.videoFile ?? null,
         activeRecording: !!state.recordDir,
@@ -927,6 +978,32 @@ async function handle(cmd, args = {}) {
         logAction({ tool: "net", ok: true, savedPath, total: base.total, failures: base.failuresCount });
       }
       return { ...base, savedPath };
+    }
+    case "stats": {
+      const days = Number.isFinite(args.days) ? Math.max(1, Math.min(90, args.days)) : 7;
+      const cutoff = Date.now() - days * 86400000;
+      const root = join(WORKSPACE, "_tmp", "midscene_run");
+      const rows = [];
+      const runs = [];
+      if (existsSync(root)) {
+        for (const name of readdirSync(root)) {
+          const file = join(root, name, "actions.jsonl");
+          if (!existsSync(file)) continue;
+          const st = statSync(file);
+          if (st.mtimeMs < cutoff) continue;
+          runs.push(name);
+          rows.push(...currentActionsFor(file));
+        }
+      }
+      const agg = aggregateStats(rows);
+      let savedPath = null;
+      if (args.save === true) {
+        const dir = join(WORKSPACE, "_analysis", "midscene");
+        mkdirSync(dir, { recursive: true });
+        savedPath = join(dir, "stats.json");
+        writeFileSync(savedPath, JSON.stringify({ generatedAt: new Date().toISOString(), days, runs: runs.length, ...agg }, null, 2), "utf8");
+      }
+      return { days, runs: runs.length, ...agg, savedPath };
     }
     case "close": {
       const runId = state.runId;
