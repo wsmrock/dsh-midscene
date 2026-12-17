@@ -1,6 +1,6 @@
 {
   "name": "dsh-midscene",
-  "version": "0.5.8",
+  "version": "0.6.0",
   "description": "DeepSeek Harness 插件：用自然语言看屏、操作与断言浏览器（Playwright + Midscene），附只读命令与接口核对工具。",
   "type": "module",
   "scripts": {
