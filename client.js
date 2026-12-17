@@ -64,6 +64,24 @@ window.__ModuleLoader__.load({
       return KEYS.every((key) => a[key] === b[key]);
     }
 
+    /**
+     * 把「草稿 vs 已生效」算成配置变更 ops（纯函数，供单测与保存共用）。
+     * 约定：空串且原值非空 → unset；非空且变化 → set；规则数组按行比较。
+     */
+    function buildOps(current, effective, lines) {
+      const ops = [];
+      for (const key of KEYS) {
+        const value = key === 'blockedUrlPatterns' ? lines : String(current[key] || '').trim();
+        const before = key === 'blockedUrlPatterns'
+          ? effective.blockedUrlPatterns.split('\n').filter(Boolean).join('\n')
+          : effective[key];
+        const now = key === 'blockedUrlPatterns' ? value.join('\n') : value;
+        if (now === '' && before !== '') ops.push({ op: 'unset', path: [key] });
+        else if (now !== '' && now !== before) ops.push({ op: 'set', path: [key], value });
+      }
+      return ops;
+    }
+
     function inputStyle(multiline) {
       return {
         width: '100%',
@@ -215,16 +233,7 @@ window.__ModuleLoader__.load({
           setMessage(rules.errors[0] + '（未保存）');
           return;
         }
-        const ops = [];
-        for (const key of KEYS) {
-          const value = key === 'blockedUrlPatterns'
-            ? rules.lines
-            : String(current[key] || '').trim();
-          const before = key === 'blockedUrlPatterns' ? effective.blockedUrlPatterns.split('\n').filter(Boolean).join('\n') : effective[key];
-          const now = key === 'blockedUrlPatterns' ? value.join('\n') : value;
-          if (now === '' && before !== '') ops.push({ op: 'unset', path: [key] });
-          else if (now !== '' && now !== before) ops.push({ op: 'set', path: [key], value });
-        }
+        const ops = buildOps(current, effective, rules.lines);
         if (ops.length === 0) { setDraft(effective); return; }
         setSaving(true);
         setMessage('');
@@ -364,6 +373,11 @@ window.__ModuleLoader__.load({
             style: { padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border, #d0d5dd)', background: 'transparent', color: 'inherit', fontSize: 13 } },
           '放弃修改'),
           message ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, message) : null));
+    }
+
+    // 测试钩子：仅在 window.__MIDSCENE_TEST__ 时暴露纯函数，生产环境不挂任何全局
+    if (typeof window !== 'undefined' && window.__MIDSCENE_TEST__) {
+      window.__midsceneClientTest = { ruleErrors, seed, sameSeed, KEYS, buildOps };
     }
 
     return {

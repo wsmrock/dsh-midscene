@@ -70,11 +70,12 @@ plugin_manager install_bundle <本目录绝对路径>
 - 发布内容自检：`node scripts/check-pack.mjs`（CI 同款；校验 `files` 白名单、夹带项与空文件，0.6.5 的 fixtures 漏包事故就是它要防的）。
 
 ```bash
-npm run ci                # 与 GitHub Actions 同款检查：语法 + 单测 + 清单 + workflow 静态检查
+npm run ci                # 与 GitHub Actions 同款检查（9 项）：语法 + 单测 + 清单 + workflow 静态 + 打包内容
 npm run test:integration  # 真开浏览器跑两步：本地静态页（离线可用）+ example.com（需联网）
 ```
 
-- `npm run ci` 逐项输出 PASS/FAIL，全绿退出码 0；装了 `actionlint` 时额外校验 workflow 语法（没装则跳过并提示）。
+- `npm run ci` 逐项输出 PASS/FAIL，全绿退出码 0；装了 `actionlint` 时额外校验 workflow 语法（没装则跳过并提示）。GitHub CI 直接执行同一个 `scripts/ci.mjs`，本地与 CI 不再各写一套。
+- 单测包含设置面板的纯逻辑（`tests/client-model.test.mjs`：正则校验、草稿合并、变更 ops 的 set/unset），不需要浏览器或模型调用。
 - 集成测试要求：模型已配置（设置页选好 provider/model，或 env 文件存在）、本机 Chrome（或 `DSH_MIDSCENE_CHROME_CHANNEL=chromium` + `npx playwright install chromium`）。每次跑消耗少量模型调用，结果落 `_analysis/midscene/itest/itest-<时间戳>.json`。
 - GitHub Actions 只有仓库有远端后才会真正执行；本地这组命令覆盖了它的全部检查项，并额外跑一个真浏览器集成场景（CI 的 integration job 未配 secrets 时自动跳过）。
 
