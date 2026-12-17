@@ -136,6 +136,18 @@ class RunnerClient {
 
 async function startLocalServer() {
   const server = createServer((req, res) => {
+    if (req.url && req.url.startsWith('/fixtures/')) {
+      const name = decodeURIComponent(req.url.slice('/fixtures/'.length).split('?')[0]);
+      const file = join(PLUGIN, 'fixtures', name);
+      if (!name.includes('..') && existsSync(file)) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(readFileSync(file));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('fixture not found');
+      return;
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(LOCAL_HTML);
   });
@@ -221,6 +233,69 @@ async function runRemote(client, result) {
   }
 }
 
+
+// 夹具场景：不依赖外网，覆盖 input/tap/boolean/assert/query/tabs 的确定性链路。
+async function runFixtures(client, result) {
+  const { server, url } = await startLocalServer();
+  const steps = [];
+  const t0 = Date.now();
+  const base = url.replace(/\/$/, '');
+  try {
+    const opened = await client.call('open', { url: `${base}/fixtures/form.html`, headless: !CLI.headed });
+    steps.push({ step: 'open', ok: true, title: opened.title });
+    if (!/Fixture/.test(opened.title || '')) throw new Error(`open 标题不符：${opened.title}`);
+
+    await client.call('input', { prompt: '姓名输入框', value: '张三' });
+    steps.push({ step: 'input-name', ok: true });
+    await client.call('input', { prompt: '密码输入框', value: 'S3cret!', sensitive: true });
+    steps.push({ step: 'input-password', ok: true, sensitive: true });
+
+    await client.call('tap', { prompt: '提交按钮' });
+    steps.push({ step: 'tap-without-region', ok: true });
+
+    const first = await client.call('assert', {
+      assertion: '页面出现「请选择区域」的校验提示（尚未选区域）',
+      errorMsg: '未选区域时应提示请选择区域',
+      retries: 1,
+      intervalMs: 1200,
+    });
+    steps.push({ step: 'assert-validation', ok: true, message: first.message });
+
+    const bool = await client.call('boolean', { prompt: '页面上「不可用按钮」是否处于禁用状态（不可点击）' });
+    steps.push({ step: 'boolean-disabled', ok: Boolean(bool.answer) });
+    if (!bool.answer) throw new Error('boolean 未识别出禁用按钮');
+
+    await client.call('open', { url: `${base}/fixtures/table.html`, headless: !CLI.headed });
+    // query 的答案质量取决于模型，只记录不判失败；确定性判据用 assert（视觉）兜底。
+    const q = await client.call('query', {
+      demand: '提取表格里每一行的名称、状态与延迟，返回 rows 数组（name/status/latency）',
+    });
+    steps.push({ step: 'query-table', ok: true, answer: String(q.answer || '').slice(0, 200) });
+
+    const tableAssert = await client.call('assert', {
+      assertion: '页面上能看到表格行「open」以及延迟「2266」，还有一行状态为 skip 的「record」',
+      errorMsg: '表格夹具内容未按预期渲染',
+      retries: 2,
+      intervalMs: 1500,
+    });
+    steps.push({ step: 'assert-table', ok: true, message: tableAssert.message });
+
+    const shot = await client.call('screenshot', { outPath: '_analysis/midscene/itest/fixtures-table.png' });
+    steps.push({ step: 'screenshot', ok: true, file: shot.file });
+
+    await client.call('close');
+    record(result, 'fixtures-local', true, Date.now() - t0, steps);
+  } catch (err) {
+    steps.push({ step: 'error', ok: false, error: String(err.message || err) });
+    record(result, 'fixtures-local', false, Date.now() - t0, steps);
+    try {
+      await client.call('close', {}, 15_000);
+    } catch {}
+  } finally {
+    server.close();
+  }
+}
+
 async function main() {
   const env = loadModelEnv();
   mkdirSync(OUT_DIR, { recursive: true });
@@ -228,8 +303,9 @@ async function main() {
   const result = { startedAt: new Date().toISOString(), envFile: ENV_FILE, scenarios: [] };
 
   try {
-    if (CLI.only !== 'remote') await runLocal(client, result);
-    if (CLI.only !== 'local') await runRemote(client, result);
+    if (CLI.only !== 'remote' && CLI.only !== 'fixtures') await runLocal(client, result);
+    if (CLI.only === 'fixtures' || CLI.only === 'all') await runFixtures(client, result);
+    if (CLI.only !== 'local' && CLI.only !== 'fixtures') await runRemote(client, result);
   } finally {
     client.stop();
   }

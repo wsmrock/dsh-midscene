@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Fixture · 标签页</title>
+<style>
+  body{font:15px/1.6 system-ui,sans-serif;margin:32px;max-width:720px}
+  .tabs{display:flex;gap:8px;border-bottom:1px solid #ddd;padding-bottom:8px}
+  .tab{padding:8px 14px;border:1px solid #ddd;border-radius:6px;background:#f7f7f7;cursor:pointer}
+  .tab[aria-selected="true"]{background:#1f6feb;color:#fff;border-color:#1f6feb}
+  .panel{padding:16px 0}
+  .panels > section[hidden]{display:none}
+</style>
+</head>
+<body>
+  <h1>标签页夹具</h1>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-a" aria-selected="true" aria-controls="panel-a">概览</button>
+    <button class="tab" role="tab" id="tab-b" aria-selected="false" aria-controls="panel-b">明细</button>
+  </div>
+  <div class="panels">
+    <section id="panel-a" role="tabpanel"><p>概览面板：<b>4 个工具调用，失败 0</b></p></section>
+    <section id="panel-b" role="tabpanel" hidden><p>明细面板：<b>open 2266ms / query 3035ms</b></p></section>
+  </div>
+  <script>
+    const tabs = [document.getElementById('tab-a'), document.getElementById('tab-b')];
+    const panels = [document.getElementById('panel-a'), document.getElementById('panel-b')];
+    tabs.forEach((tab, i) => tab.addEventListener('click', () => {
+      tabs.forEach((t, j) => t.setAttribute('aria-selected', String(i === j)));
+      panels.forEach((p, j) => { p.hidden = i !== j; });
+    }));
+  </script>
+</body>
+</html>

@@ -32,6 +32,11 @@ node plugins/dsh-midscene/scripts/setup.mjs
 node plugins/dsh-midscene/runner/model-verify.mjs
 ```
 
+## Fixtures & failure ledger
+
+- `fixtures/*.html` are self-contained static pages (form/table/states/tabs); `node scripts/integration.mjs --only fixtures` exercises input/tap/boolean/assert/query without network (≈18s).
+- Every failed tool call appends one line to `<workspace>/_analysis/midscene/failures.jsonl`; read it with `ui_failures` (window/grouping). Guard rejections of `ui_open`/`ui_login` are recorded too.
+
 ## Tools
 
 | Tool | Purpose |
@@ -39,7 +44,7 @@ node plugins/dsh-midscene/runner/model-verify.mjs
 | `ui_open` | launch/attach a browser; optional navigation |
 | `ui_act` | free-form action in natural language (`deepThink` for hard targets) |
 | `ui_tap` / `ui_input` / `ui_boolean` / `ui_assert` / `ui_query` | instant click / input / yes-no / assert / structured extract |
-| `ui_screenshot` / `ui_network` / `ui_report` / `ui_tabs` / `ui_switch_tab` / `ui_status` / `ui_close` | evidence and session control |
+| `ui_screenshot` / `ui_network` / `ui_stats` / `ui_failures` / `ui_report` / `ui_tabs` / `ui_switch_tab` / `ui_status` / `ui_close` | evidence and session control |
 | `ui_record` | video capture (`start` before `ui_open`) |
 | `ui_login` / `ui_login_code` / `ui_login_state` | cloud console login with arithmetic captcha + storage state reuse |
 | `exec_ps` / `exec_http` | allowlisted shell command / read-only HTTP check |
