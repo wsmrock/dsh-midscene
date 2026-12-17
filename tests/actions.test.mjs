@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { failureRows, parseActions, recentActions, summarize } from '../lib/actions.mjs';
+import { digestText, failureRows, parseActions, recentActions, summarize } from '../lib/actions.mjs';
 
 test('parseActions 跳过坏行与空行', () => {
   const text = [
@@ -39,6 +39,26 @@ test('summarize 统计全失败与未知 tool', () => {
   assert.equal(s.p95ms, 7);
 });
 
+test('summarize 把缺省 ok 的 retention 记录计为成功', () => {
+  const rows = [
+    { tool: 'open', ok: true, latencyMs: 5 },
+    { tool: 'retention', stripped: 2, removed: 1 },
+  ];
+  const s = summarize(rows);
+  assert.equal(s.calls, 2);
+  assert.equal(s.ok, 2);
+  assert.equal(s.fail, 0);
+  assert.equal(s.okRate, 1);
+});
+
+test('failureRows 忽略 retention 记录', () => {
+  const rows = [
+    { tool: 'retention', stripped: 1 },
+    { tool: 'act', ok: false, error: { class: 'E_ACT_FAILED', message: 'x' } },
+  ];
+  assert.equal(failureRows(rows).length, 1);
+});
+
 test('recentActions 取末尾并倒序，字段裁剪', () => {
   const rows = [
     { seq: 1, tool: 'open', ok: true, latencyMs: 10, screenshot: '/big.png' },
@@ -67,4 +87,12 @@ test('failureRows 兼容 error 为字符串的旧记录', () => {
   const [f] = failureRows(rows);
   assert.equal(f.errorClass, null);
   assert.equal(f.message, 'assert failed: not found');
+});
+
+test('digestText 折叠空白并按上限截断', () => {
+  assert.equal(digestText('  a\n\n  b\tc  '), 'a b c');
+  assert.equal(digestText(''), '');
+  const long = digestText('x'.repeat(500), 10);
+  assert.equal(long, `${'x'.repeat(10)}…`);
+  assert.equal(digestText('中文 页面', 4), '中文 页…');
 });
