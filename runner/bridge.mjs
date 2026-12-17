@@ -29,6 +29,7 @@ import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
 import { digestText, failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
 import { listRuns, parseRetention, planPrune } from "./lib/retention.mjs";
+import { CLOSED_HINT, isBrowserClosed } from "./lib/errors.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let WORKSPACE = process.env.DSH_MIDSCENE_WORKSPACE
@@ -1140,6 +1141,10 @@ async function handleLine(s) {
   } catch (err) {
     let cls = err.__class || err.name || "Error";
     let msg = String(err.message || err).slice(0, 600);
+    if (isBrowserClosed(msg)) {
+      cls = "E_BROWSER_CLOSED";
+      msg += ` | ${CLOSED_HINT}`;
+    }
     if (/planning cycle limit/i.test(msg)) {
       cls = "E_ACT_STUCK";
       msg += " | 提示：目标可能是灰置/不可交互元素，或提示词无法落到可操作元素；建议改用 ui_query/ui_screenshot 取证，或直接 ui_open 深链接。";
