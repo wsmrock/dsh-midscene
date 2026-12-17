@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-17
+
+### 性能
+
+- `ui_open` 稳定等待重排：`domcontentloaded` → `load`（≤5s）→ `networkidle`（≤2s）→ 150ms 静置；`file://` 跳过 `networkidle` 并把静置降到 50ms。实测热开 `https://example.com` 从 1376ms 降到 730ms（-47%），本地夹具热开从约 750ms 降到约 150ms；`ui_screenshot` p50 47ms。
+
+### 修复
+
+- `ui_open` 失败现在写入 `actions.jsonl`：错误类 `E_NAV_FAILED`（`net::ERR_*`）/`E_OPEN_FAILED`，带 `latencyMs` 与 300 字内消息；此前导航失败静默、无记录。
+
+### 工程
+
+- 新增 `scripts/bench.mjs`：反复 open+screenshot 的可靠性/性能基线，输出 ok 率与 p50/p95，写 `_analysis/midscene/bench-latest.json`（不进 CI）；README「开发」补用法。
+
 ## [0.6.8] - 2026-12-17
 
 ### 新增
