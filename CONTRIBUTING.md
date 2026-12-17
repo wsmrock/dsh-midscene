@@ -12,6 +12,13 @@
 - 合并方式统一 **squash merge**，提交信息用 Conventional Commits（`feat:` / `fix:` / `docs:` / `chore:` …），CHANGELOG 由它生成。
 - 紧急线上修复：从 `main` 开 `fix/hotfix-<主题>`，走 PR 加急合并，随后立即发 patch 版。
 
+### 发布前必跑
+
+```bash
+node scripts/ci.mjs        # 语法 + 单测 + 包清单 + workflow + 发布内容自检
+node scripts/check-pack.mjs # 单独跑发布内容自检
+```
+
 ## 2. 版本语义（2026-12-16 起，替代旧规则）
 
 - 按 [语义化版本](https://semver.org/lang/zh-CN/) 的**意图**升位：

@@ -67,6 +67,8 @@ plugin_manager install_bundle <本目录绝对路径>
 
 ## 本地验证（CI 等价 + 集成测试）
 
+- 发布内容自检：`node scripts/check-pack.mjs`（CI 同款；校验 `files` 白名单、夹带项与空文件，0.6.5 的 fixtures 漏包事故就是它要防的）。
+
 ```bash
 npm run ci                # 与 GitHub Actions 同款检查：语法 + 单测 + 清单 + workflow 静态检查
 npm run test:integration  # 真开浏览器跑两步：本地静态页（离线可用）+ example.com（需联网）
