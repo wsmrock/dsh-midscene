@@ -194,6 +194,7 @@ node --test "tests/*.test.mjs"
 ```
 
 - `npm test` 与最后一条等价；CI 在 Ubuntu/Windows × Node 22.19/24 上跑同样检查。
+- 可靠性/性能基线：`node scripts/bench.mjs [--rounds 8] [--only fixture|external]` 反复 open+screenshot，输出 ok 率与 p50/p95，并写 `_analysis/midscene/bench-latest.json` 供前后对比（不进 CI，避免外网抖动误报）。
 - 跑 golden 需要先 `npm install`（拉 `@midscene/web`、Playwright 与 Chromium）。
 - 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 - 不装 DSH 也能用：`node scripts/midscene-cli.mjs <open|act|assert|ask|shot|tabs|record|login|login-code|status|report|close>`，把 runner 当常驻子进程，单次会话内可连续下命令（`--url/--prompt/--out/--code` 等参数）；底层协议与文档见 [runner/README.md](runner/README.md)。

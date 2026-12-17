@@ -489,9 +489,19 @@ async function handle(cmd, args = {}) {
       await ensureBrowser(args);
       if (args.url) {
         const t0 = Date.now();
-        await state.page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30000 });
-        await state.page.waitForLoadState("networkidle").catch(() => {});
-        await state.page.waitForTimeout(800);
+        try {
+          await state.page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30000 });
+          const isFile = String(args.url).startsWith("file:");
+          await state.page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
+          if (!isFile) await state.page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+          await state.page.waitForTimeout(isFile ? 50 : 150);
+        } catch (e) {
+          const message = String(e?.message || e);
+          const err = new Error(`打开页面失败：${message}`);
+          err.__class = /net::ERR_/.test(message) ? "E_NAV_FAILED" : "E_OPEN_FAILED";
+          logAction({ tool: "open", url: args.url, latencyMs: Date.now() - t0, ok: false, error: { class: err.__class, message: err.message.slice(0, 300) } });
+          throw err;
+        }
         assertNotBlocked();
         const png = await shot("open");
         logAction({ tool: "open", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
