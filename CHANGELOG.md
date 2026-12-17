@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-17
+
+### Changed
+
+- GitHub CI 改为直接执行 `scripts/ci.mjs`（9 项：语法、单测、包清单、workflow 静态、打包内容），本地与 CI 共用同一套检查，不再两处漂移。
+
+### Added
+
+- 设置面板纯逻辑单测 `tests/client-model.test.mjs`：正则逐行校验、草稿合并、配置变更 ops（set/unset/未变不下发），Node 内用假 window/React 载入浏览器脚本即可跑，不需要浏览器与模型调用。
+
 ## [0.7.0] - 2026-12-17
 
 ### 新增
