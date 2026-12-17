@@ -105,7 +105,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `ui_boolean` | 判定是/否，返回 true/false | `prompt` |
 | `ui_assert` | 断言页面满足描述，失败附截图 | `assertion`、`retries` |
 | `ui_query` | 按字段抽取结构化数据 | `demand`、`domIncluded` |
-| `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId；`stats`（调用数/成功率/p95）、`recent`（最近 5 条动作）、`lastVideo`；`activeRecording`，以及 `recordOrphan`（上次录制没收尾时提示视频可能已丢失） | — |
+| `ui_status` | 会话与模型状态：`model.ready/missing`、浏览器、当前页、runId、`runner`（生效路径 / 来源 default·config / 校验结果）；`stats`（调用数/成功率/p95）、`recent`（最近 5 条动作）、`lastVideo`；`activeRecording`，以及 `recordOrphan`（上次录制没收尾时提示视频可能已丢失） | — |
 | `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径；`failures`（失败动作明细）、`video`（录屏文件）；`prune:true` 清理（删 HTML 报告、截图只留 `keep` 张，默认 20） | `prune`、`keep` |
 | `ui_probe` | DOM 探针：按 selector 返回 text/disabled/title/aria-label/可见性/坐标/颜色 + 悬停 tooltip + `allInView`，替代手写 JS 取证 | `selector`、`limit`、`hoverTooltip` |
 | `ui_network` | 网络取证：汇总本次 run 的请求数、4xx/5xx 与失败请求、最慢 5 条；`save:true` 时把完整列表写到 `<runId>/network.json` | `save` |
@@ -150,7 +150,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `modelMode` | 模型来源：`dsh`（复用 DSH 模型，默认）/ `custom`（页面直填）/ `envFile` |
 | `dshProvider` / `dshModel` | 复用 DSH 时的 provider 与模型 id；留空=跟随当前默认模型 |
 | `customBaseUrl` / `customModel` / `customApiKey` / `customFamily` | 自定义模式的四项，页面直接填写 |
-| `runnerPath` | runner 入口路径；改动会在下次调用时重启 runner |
+| `runnerPath` | 排障用高级项，**一般留空**：留空=插件自带 `runner/bridge.mjs`；相对路径按会话工作区解析；必须是 `.mjs/.js` 文件，坏值报 `E_RUNNER_PATH_INVALID`。改动会在下次调用时重启 runner（浏览器会话丢失） |
 | `envFile` | 模型 env 文件路径；下次拉起 runner 时重读，无需重启 |
 | `blockedUrlPatterns` | 独立「安全：只读红线」区块，每行一个正则源码；逐行校验，非法行阻止保存；保存后下一次工具调用生效（守护层实时读取，无需重载） |
 

@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-18
+
+### Fixed
+
+- `runnerPath` 收敛为「排障用高级项」：留空即用插件自带 runner，相对路径按会话工作区解析；保存时与每次调用前都会校验（存在、是文件、`.mjs/.js` 后缀），坏值报 `E_RUNNER_PATH_INVALID` 并拒绝启动，不再误报「依赖未安装」。
+- runner 意外退出时的报错改为优先展示 stderr 首个 `Error:` 行（此前被截成栈尾，只剩 `MODULE_NOT_FOUND` 片段）。
+- `ui_status` 新增 `runner: <path> (default|config, ok|原因)` 行；设置页「runner 入口」改为排障项，placeholder 显示插件自带默认路径。
+
+### Changed
+
+- runner 前置检查由「插件加载时算一次」改为「每次调用前重算」：改坏路径后下一次调用即报错，不必重启 DSH。
+- 新增专项评估 `docs/code-review/runner-path-review-20261218.md`（缺口 G1–G6 与整改 C1–C6）。
+
 ## [0.7.1] - 2026-12-17
 
 ### Changed

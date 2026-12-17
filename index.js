@@ -17,6 +17,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appendFailure, failureRecord, groupFailures, ledgerPath, readFailures } from './lib/ledger.mjs';
+import { checkRunnerFile, firstErrorLine, resolveRunnerPath } from './lib/paths.mjs';
 import {
   DEFAULT_BLOCKED_URL_PATTERNS,
   DEFAULT_HTTP_HOSTS,
@@ -72,6 +73,8 @@ export const Config = schema
     workspace: schema.string(),
     /** runner 入口路径（缺省 plugins/dsh-midscene/runner/bridge.mjs）。 */
     runnerPath: schema.string().volatile(),
+    /** 插件自带 runner 的绝对路径（只读展示用：设置页 placeholder / ui_status）。 */
+    runnerPathDefault: schema.string().volatile().default(resolve(dirname(fileURLToPath(import.meta.url)), 'runner', 'bridge.mjs')),
     /** Midscene 模型 env 文件路径（缺省 ~/.dsh/secrets/midscene-model.env）。 */
     envFile: schema.string().volatile(),
     /** 只读红线 URL 正则（每项为正则源码），命中即拒绝打开/登录。 */
@@ -330,6 +333,13 @@ class RunnerBridge {
 
   ensureChild() {
     if (this.child) return this.child;
+    const problem = checkRunnerFile(this.runnerPath);
+    if (!problem.ok) {
+      const err = new Error(problem.message);
+      err.dshClass = problem.code;
+      err.__class = problem.code;
+      throw err;
+    }
     const env = this.childEnv();
     const child = spawn(process.execPath, [this.runnerPath], {
       cwd: this.workspace,
@@ -354,7 +364,7 @@ class RunnerBridge {
       if (this.child !== child) return;
       this.child = null;
       this.rl = null;
-      this.failPending(new Error('midscene runner 意外退出：' + this.stderrTail.slice(-3).join(' ').slice(-400)));
+      this.failPending(new Error('midscene runner 意外退出：' + firstErrorLine(this.stderrTail.join(''))));
     };
     child.on('exit', onGone);
     child.on('error', onGone);
@@ -392,11 +402,18 @@ class RunnerBridge {
     if (typeof settings.envFile === 'string' && settings.envFile.trim() !== '') {
       this.envFile = resolve(settings.envFile);
     }
-    if (typeof settings.runnerPath === 'string' && settings.runnerPath.trim() !== '') {
-      const next = resolve(settings.runnerPath);
-      if (next !== this.runnerPath) {
+    const nextRunner = resolveRunnerPath(settings.runnerPath, this.workspace, '');
+    if (nextRunner !== '') {
+      const problem = checkRunnerFile(nextRunner);
+      if (!problem.ok) {
+        const err = new Error(problem.message);
+        err.dshClass = problem.code;
+        err.__class = problem.code;
+        throw err;
+      }
+      if (nextRunner !== this.runnerPath) {
         if (this.child) this.stop();
-        this.runnerPath = next;
+        this.runnerPath = nextRunner;
       }
     }
   }
@@ -564,7 +581,7 @@ function withFailureLedger(workspaceOf, tools) {
   return tools;
 }
 
-function buildUiTools(bridge, config) {
+function buildUiTools(bridge, config, runnerInfo) {
   // volatile 字段可能被设置页实时改写：每次调用时再读，不能 capture 快照。
   const blockedNow = () => {
     const value = config.blockedUrlPatterns;
@@ -1350,6 +1367,7 @@ function buildUiTools(bridge, config) {
           `page: ${d?.pageUrl ?? '-'}`,
           `runId: ${asRecord(value).runId ?? d?.runId ?? '-'}`,
           `runDir: ${d?.runDir ?? '-'}`,
+          ...(d?.runner ? [`runner: ${d.runner.path} (${d.runner.source}, ${d.runner.check?.ok ? 'ok' : d.runner.check?.message})`] : []),
           ...(d?.stats ? [`stats: ${d.stats.calls} calls, ok ${Math.round((d.stats.okRate ?? 0) * 100)}%, p95 ${d.stats.p95ms}ms, fail ${d.stats.fail}`] : []),
           ...(d?.runStats ? [`metrics: ${d.runStats.calls} calls, okRate ${d.runStats.failRate == null ? '-' : Math.round((1 - d.runStats.failRate) * 100) + '%'}, p50 ${d.runStats.p50 ?? '-'}ms, p95 ${d.runStats.p95 ?? '-'}ms`] : []),
           ...(Array.isArray(d?.recent) ? d.recent.map((r) => `recent: #${r.seq ?? '-'} ${r.tool} ${r.ok ? 'ok' : 'fail'}${r.latencyMs != null ? ` ${r.latencyMs}ms` : ''}${r.errorClass ? ` ${r.errorClass}` : ''}`) : []),
@@ -1361,11 +1379,12 @@ function buildUiTools(bridge, config) {
     },
     async execute(rawArgs) {
       const startedAt = Date.now();
+      const runner = runnerInfo();
       try {
         const data = await bridge.call('status', asRecord(rawArgs));
-        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: `浏览器${data.browser === 'running' ? '运行中' : '未启动'}` });
+        return shell({ ok: true, runId: data.runId ?? null, data: { ...data, runner }, startedAt, summary: `浏览器${data.browser === 'running' ? '运行中' : '未启动'}` });
       } catch (err) {
-        return shell({ ok: false, data: null, startedAt, summary: 'status 失败', error: toErrorPayload(err) });
+        return shell({ ok: false, runId: null, data: { runner }, startedAt, summary: 'status 失败', error: toErrorPayload(err) });
       }
     },
   });
@@ -1823,7 +1842,7 @@ export function withinRoot(root, target) {
 
 export function apply(ctx, config = {}) {
   const settingsNow = () => ({
-    runnerPath: resolve(configValue(config.runnerPath) || DEFAULT_RUNNER_PATH),
+    runnerPath: resolveRunnerPath(configValue(config.runnerPath), workspace, DEFAULT_RUNNER_PATH),
     envFile: resolve(configValue(config.envFile) || DEFAULT_ENV_FILE),
     blocked: patternList(configValue(config.blockedUrlPatterns)),
     allowPrivate: configValue(config.allowPrivateHosts) === true,
@@ -1890,12 +1909,27 @@ export function apply(ctx, config = {}) {
   };
   const workspace = resolve(configValue(config.workspace) || process.cwd());
   const { runnerPath, envFile } = settingsNow();
-  if (!existsSync(runnerPath)) {
-    ctx.logger?.warn?.(`[dsh-midscene] runner 不存在：${runnerPath}`);
+  const startupCheck = checkRunnerFile(runnerPath);
+  if (!startupCheck.ok) {
+    ctx.logger?.warn?.(`[dsh-midscene] ${startupCheck.message}；调用 UI 工具时会再次校验。`);
   } else if (!existsSync(RUNNER_DEPS_DIR)) {
     ctx.logger?.warn?.(`[dsh-midscene] runner 依赖未安装，请先运行：${SETUP_HINT}`);
   }
-  const runnerReady = existsSync(runnerPath) && existsSync(RUNNER_DEPS_DIR);
+  /** 每次调用前重算：覆盖「插件加载后改坏 runnerPath」的盲区。 */
+  const runnerProblem = () => {
+    const problem = checkRunnerFile(settingsNow().runnerPath);
+    if (!problem.ok) return problem;
+    if (!existsSync(RUNNER_DEPS_DIR)) {
+      return { ok: false, code: 'E_RUNNER_DEPS_MISSING', message: `runner 依赖未安装：请先运行 ${SETUP_HINT}` };
+    }
+    return { ok: true, code: null, message: '' };
+  };
+  /** 设置页/ui_status 用的 runner 诊断快照。 */
+  const runnerInfo = () => {
+    const current = settingsNow().runnerPath;
+    const configured = String(configValue(config.runnerPath) ?? '').trim() !== '';
+    return { path: current, source: configured ? 'config' : 'default', check: checkRunnerFile(current) };
+  };
   const bridge = new RunnerBridge({
     runnerPath,
     workspace,
@@ -1934,16 +1968,18 @@ export function apply(ctx, config = {}) {
     }
     return null;
   };
-  const uiTools = buildUiTools(bridge, config);
+  const uiTools = buildUiTools(bridge, config, runnerInfo);
   const activeUiTools = disabled ? [] : uiTools;
   const CONTROL_TOOLS = new Set(['ui_close', 'ui_status']);
   const PATH_ARGS = { ui_upload: 'files', ui_screenshot: 'outPath', ui_record: 'outDir' };
   for (const tool of activeUiTools) {
     const run = tool.execute;
     tool.execute = async (args, exec) => {
-      if (!runnerReady) {
-        throw Object.assign(new Error(`runner 依赖未安装或缺少 runner 文件：请先运行 ${SETUP_HINT}`), {
-          __class: 'E_RUNNER_DEPS_MISSING',
+      const preflight = runnerProblem();
+      if (!preflight.ok) {
+        throw Object.assign(new Error(preflight.message), {
+          __class: preflight.code,
+          dshClass: preflight.code,
         });
       }
       const control = CONTROL_TOOLS.has(tool.name);

@@ -33,7 +33,14 @@ test('stop() 会把在途调用以「插件已停止」拒绝，而不是等超�
 test('runner 拉起失败时 call() 以错误拒绝，不会悬挂', async () => {
   const bridge = makeBridge(deadRunner);
   try {
-    await assert.rejects(bridge.call('status', {}, 4000), /runner|意外退出|写入失败/);
+    let caught = null;
+    try {
+      await bridge.call('status', {}, 4000);
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught instanceof Error, '应以错误拒绝');
+    assert.match(caught.message, /runner|意外退出|写入失败/);
   } finally {
     bridge.stop();
   }

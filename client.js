@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
     const FAMS = ['deepseek', 'qwen3', 'glm-v', 'doubao-seed'];
 
     const ADVANCED_FIELDS = [
-      { key: 'runnerPath', label: 'runner 入口', hint: 'bridge.mjs 绝对路径；留空用默认（plugins/dsh-midscene/runner/bridge.mjs）' },
+      { key: 'runnerPath', label: 'runner 入口（排障用，一般留空）', hint: '留空=插件自带 runner（设置的 placeholder 就是默认路径）；相对路径按工作区解析；必须是 .mjs/.js 文件。改动会重启 runner，浏览器会话会丢失。' },
       { key: 'envFile', label: '自定义 env 文件', hint: '仅「模型来源=env 文件」时生效；留空用 ~/.dsh/secrets/midscene-model.env' },
     ];
 
@@ -233,6 +233,11 @@ window.__ModuleLoader__.load({
           setMessage(rules.errors[0] + '（未保存）');
           return;
         }
+        const rawRunner = String(current.runnerPath || '').trim();
+        if (rawRunner !== '' && !/\.(mjs|js)$/i.test(rawRunner)) {
+          setMessage('runner 入口必须是 .mjs/.js 文件（相对路径按工作区解析）；留空即用插件自带 runner。（未保存）');
+          return;
+        }
         const ops = buildOps(current, effective, rules.lines);
         if (ops.length === 0) { setDraft(effective); return; }
         setSaving(true);
@@ -342,11 +347,13 @@ window.__ModuleLoader__.load({
       const advanced = h('details', { style: { marginTop: 6 } },
         h('summary', { style: { cursor: 'pointer', fontSize: 13, opacity: 0.85 } }, '高级（runner 路径 / 模型 env 文件）'),
         h('div', { style: { marginTop: 10 } },
-          ADVANCED_FIELDS.filter((f) => f.key !== 'envFile').map((f) => f.multiline
-            ? field(f.key, f.label, f.hint, h('textarea', {
+          ADVANCED_FIELDS.filter((f) => f.key !== 'envFile').map((f) => f.key === 'runnerPath'
+            ? field(f.key, f.label, f.hint, h('input', {
+              type: 'text',
               style: inputStyle(true),
               value: String(current[f.key] || ''),
               disabled,
+              placeholder: String(current.runnerPathDefault || 'plugins/dsh-midscene/runner/bridge.mjs'),
               onChange: (e) => set({ [f.key]: e.target.value }),
             }))
             : textField(f.key, f.label, f.hint))));
