@@ -48,6 +48,7 @@ const state = {
   page: null,
   actionsFile: null,
   recordDir: null,
+  net: null,
   seq: 0,
   shotSeq: 0,
 };
@@ -201,6 +202,7 @@ async function ensureBrowser(args = {}) {
   // 不注册 route 拦截：本机 Chrome 159 + Playwright 下，任何 context.route() 都会让主文档导航
   // 直接 net::ERR_FAILED（2026-12-17 实测，全局与逐正则均复现）。改为「事前 guard + 事后 URL 校验」。
   state.page = state.context.pages()[0] || (await state.context.newPage());
+  attachNetworkHooks(state.page);
 }
 
 /** 事后阻断校验：动作/导航完成后若落在阻断 URL，立即报错并关闭页面，避免继续交互。 */
@@ -230,6 +232,52 @@ async function ensureAgent() {
     forceSameTabNavigation: true,
   });
   return state.agent;
+}
+
+function attachNetworkHooks(page) {
+  if (!state.net) state.net = { entries: [], pending: new Map() };
+  const net = state.net;
+  page.on("request", (req) => {
+    net.pending.set(req, { method: req.method(), url: req.url(), t0: Date.now(), type: req.resourceType() });
+  });
+  const settle = (req) => {
+    const p = net.pending.get(req);
+    if (!p) return null;
+    net.pending.delete(req);
+    return p;
+  };
+  page.on("response", (res) => {
+    const p = settle(res.request());
+    if (!p) return;
+    p.status = res.status();
+    p.durMs = Date.now() - p.t0;
+    net.entries.push(p);
+    if (net.entries.length > 300) net.entries.shift();
+  });
+  page.on("requestfailed", (req) => {
+    const p = settle(req);
+    if (!p) return;
+    p.failed = true;
+    p.failure = req.failure()?.errorText || "failed";
+    p.durMs = Date.now() - p.t0;
+    net.entries.push(p);
+    if (net.entries.length > 300) net.entries.shift();
+  });
+}
+
+function netSummary() {
+  const all = state.net?.entries ?? [];
+  const failures = all.filter((e) => e.failed || (e.status && e.status >= 400));
+  const slowest = [...all]
+    .sort((a, b) => (b.durMs || 0) - (a.durMs || 0))
+    .slice(0, 5)
+    .map((e) => ({ url: e.url, method: e.method, status: e.status ?? null, durMs: e.durMs ?? null, failed: e.failed === true }));
+  return {
+    total: all.length,
+    failuresCount: failures.length,
+    failures: failures.slice(0, 20).map((e) => ({ url: e.url, method: e.method, status: e.status ?? null, failure: e.failure ?? null, durMs: e.durMs ?? null })),
+    slowest,
+  };
 }
 
 async function pageState() {
@@ -866,6 +914,20 @@ async function handle(cmd, args = {}) {
       logAction({ tool: "probe", prompt: args.selector, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
       return { ...base, tooltips: [...new Set(tooltips)], allInView, screenshot: png };
     }
+    case "net": {
+      const base = netSummary();
+      let savedPath = null;
+      if (args.save === true) {
+        savedPath = join(state.runDir, "network.json");
+        writeFileSync(
+          savedPath,
+          JSON.stringify({ runId: state.runId, capturedAt: new Date().toISOString(), ...base, entries: state.net?.entries ?? [] }, null, 2),
+          "utf8",
+        );
+        logAction({ tool: "net", ok: true, savedPath, total: base.total, failures: base.failuresCount });
+      }
+      return { ...base, savedPath };
+    }
     case "close": {
       const runId = state.runId;
       const recordDir = state.recordDir;
@@ -878,7 +940,7 @@ async function handle(cmd, args = {}) {
         state.videoFile = video;
         logAction({ tool: "record", ok: true, video, stoppedBy: "close" });
       }
-      state.agent = null; state.browser = null; state.context = null; state.page = null; state.recordDir = null;
+      state.agent = null; state.browser = null; state.context = null; state.page = null; state.recordDir = null; state.net = null;
       return { closed: true, runId };
     }
     default: {
