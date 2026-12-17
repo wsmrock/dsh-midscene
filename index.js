@@ -865,6 +865,43 @@ function buildUiTools(bridge, config) {
   });
 
   tools.push({
+    name: 'ui_network',
+    isConcurrencySafe: () => false,
+    description:
+      '网络取证：汇总本次 run 的请求数、4xx/5xx 与失败请求、最慢 5 条；save=true 时把完整列表写到 <runId>/network.json，可直接作为问题单证据附件。',
+    parameters: compileParameters({
+      save: { type: 'boolean', description: '是否把完整请求列表写成 network.json（默认 false，只返回摘要）。' },
+    }),
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: textRenderer((args, value) => {
+        const ok = asRecord(value).ok;
+        const d = asRecord(value).data ?? {};
+        const failures = Array.isArray(d.failures) ? d.failures : [];
+        const slowest = Array.isArray(d.slowest) ? d.slowest : [];
+        const lines = [
+          `ui_network: ${ok ? 'ok' : 'failed'}`,
+          `total: ${d.total ?? 0}  failures: ${d.failuresCount ?? 0}`,
+          ...failures.slice(0, 10).map((f) => `FAIL ${f.status ?? f.failure ?? '-'} ${f.method} ${String(f.url).slice(0, 120)}`),
+          ...slowest.map((x) => `SLOW ${x.durMs ?? '-'}ms ${x.status ?? '-'} ${String(x.url).slice(0, 100)}`),
+          ...(d.savedPath ? [`saved: ${d.savedPath}`] : []),
+        ];
+        return lines;
+      }),
+    },
+    async execute(rawArgs) {
+      const args = asRecord(rawArgs);
+      const startedAt = Date.now();
+      try {
+        const data = await bridge.call('net', args);
+        return shell({ ok: true, data, startedAt, summary: `网络 ${data.total} 条，失败 ${data.failuresCount} 条${data.savedPath ? '，已落盘' : ''}` });
+      } catch (err) {
+        return shell({ ok: false, data: null, startedAt, summary: 'net 失败', error: toErrorPayload(err) });
+      }
+    },
+  });
+
+  tools.push({
     name: 'ui_tabs',
     isConcurrencySafe: () => false,
     description: '列出所有标签页（index/url/title）；传 index 则切换到该标签页。',

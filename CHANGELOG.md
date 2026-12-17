@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-17
+
+### 新增
+- **`ui_network`（网络取证）**：记录本次 run 的页面请求（最多 300 条环形缓冲），返回总数、4xx/5xx 与失败请求、最慢 5 条；`save:true` 时把完整列表写成 `<runId>/network.json`，可直接作为问题单证据附件。
+- 工具面从 22 扩到 23（21 UI + 2 命令），`docs/compatibility.md` 与 `scripts/compat-check.mjs` 同步。
+
+### 说明
+- 请求记录在页面创建时挂接（`request/response/requestfailed`），不额外开网络代理；失败判定 = `requestfailed` 或状态码 ≥400。
+- `network.json` 含 `entries`（method/url/status/durMs/type）、`failures`、`slowest` 与 `runId/capturedAt`。
+
+### 测试
+- 工具面断言同步：22 → 23 个；`tests/disable.test.mjs` 计数量同步。
+- 实测：移动云官网首页一次采集 90 条请求、0 失败，`network.json` 25KB。
+
+
 ## [0.6.2] - 2026-12-17
 
 ### 新增
