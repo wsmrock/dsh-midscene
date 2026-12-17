@@ -39,14 +39,14 @@ test('summarize 统计全失败与未知 tool', () => {
   assert.equal(s.p95ms, 7);
 });
 
-test('summarize 把缺省 ok 的 retention 记录计为成功', () => {
+test('summarize 不把 retention 清理事件算作工具调用', () => {
   const rows = [
     { tool: 'open', ok: true, latencyMs: 5 },
     { tool: 'retention', stripped: 2, removed: 1 },
   ];
   const s = summarize(rows);
-  assert.equal(s.calls, 2);
-  assert.equal(s.ok, 2);
+  assert.equal(s.calls, 1);
+  assert.equal(s.ok, 1);
   assert.equal(s.fail, 0);
   assert.equal(s.okRate, 1);
 });

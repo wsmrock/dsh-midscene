@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-17
+
+### 修复
+
+- 统计口径：`retention` 清理事件不再计入 `calls`/成功率/延迟统计（此前 `ui_status` 会显示“1 calls, p95 0ms”这类噪声）。
+- 浏览器被回收时报错无专用分类：`Target page, context or browser has been closed` 现在归为 `E_BROWSER_CLOSED`，并附「请 ui_open 重新打开」提示。
+
 ## [0.6.11] - 2026-12-17
 
 ### 修复
