@@ -121,7 +121,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `envFile` | `~/.dsh/secrets/midscene-model.env` | 模型配置来源；也可配 `env()` 引用。进程环境里已有的 `MIDSCENE_MODEL_*` 优先于文件 |
-| `credFile` | `~/.dsh/secrets/ecloud-ram-<account>.txt` | `ui_login` 默认凭据来源；也可在工具参数里直接传 |
+| `credFile` | `~/.dsh/secrets/ecloud-ram-<账号>.txt` | `ui_login` 默认凭据来源：优先 `DSH_MIDSCENE_CRED_FILE`，否则取 secrets 目录下首个 `ecloud-ram-*.txt` |
 | `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验；`ui_act`/`ui_tap`/`ui_input` 执行后再复核一次 `page.url()`，命中返回 `E_BLOCKED_URL_AFTER_ACTION` |
 | `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |

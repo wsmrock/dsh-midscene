@@ -32,7 +32,7 @@ function run(command, args) {
 }
 
 if (process.platform === 'win32') {
-  const who = run('whoami', []); // 形如 wsmrock 或 DOMAIN\\user
+  const who = run('whoami', []); // 形如 alice 或 DOMAIN\\user
   if (!who) {
     console.error('[secure-env] 无法获取当前用户（whoami 为空）');
     process.exit(2);

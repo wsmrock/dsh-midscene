@@ -93,8 +93,26 @@ export function configValue(value) {
   return value && typeof value.get === 'function' ? value.get() : value;
 }
 
-const DEFAULT_ENV_FILE = join(homedir(), '.dsh', 'secrets', 'midscene-model.env');
-const DEFAULT_CRED_FILE = join(homedir(), '.dsh', 'secrets', 'ecloud-ram-<account>.txt');
+const SECRETS_DIR = join(homedir(), '.dsh', 'secrets');
+const DEFAULT_ENV_FILE = join(SECRETS_DIR, 'midscene-model.env');
+
+/**
+ * 凭据默认路径：优先 DSH_MIDSCENE_CRED_FILE，其次 secrets 目录下首个 ecloud-ram-*.txt。
+ * 不在仓库里写死任何账号名。
+ */
+function defaultCredFile() {
+  if (process.env.DSH_MIDSCENE_CRED_FILE) return process.env.DSH_MIDSCENE_CRED_FILE;
+  try {
+    const hit = readdirSync(SECRETS_DIR)
+      .filter((f) => /^ecloud-ram-.*\.txt$/.test(f))
+      .sort()
+      .pop();
+    if (hit) return join(SECRETS_DIR, hit);
+  } catch {
+    // secrets 目录不存在：回退通用文件名
+  }
+  return join(SECRETS_DIR, 'ecloud-ram.txt');
+}
 const DEFAULT_BLOCKED = DEFAULT_BLOCKED_URL_PATTERNS;
 /** DSH 的模型配置包：providers 是 volatile 引用，可实时读取。 */
 const DSH_MODEL_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai';
@@ -861,7 +879,7 @@ function buildUiTools(bridge, config) {
     name: 'ui_login',
     isConcurrencySafe: () => false,
     description:
-      '登录移动云 RAM 账号（凭据默认读 ~/.dsh/secrets/ecloud-ram-<account>.txt，也可传参覆盖）。返回 stage=captcha 时，用 read_image 看 captchaImage 算出算术答案，再调 ui_login_code(code) 完成登录。',
+      '登录移动云 RAM 账号（凭据默认读 ~/.dsh/secrets/ecloud-ram-*.txt，也可传参覆盖）。返回 stage=captcha 时，用 read_image 看 captchaImage 算出算术答案，再调 ui_login_code(code) 完成登录。',
     parameters: compileParameters({
       main: { type: 'string', description: '主账号名（省略则读凭据文件）。' },
       ramUser: { type: 'string', description: 'RAM 用户名（省略则读凭据文件）。' },
@@ -893,7 +911,7 @@ function buildUiTools(bridge, config) {
     async execute(rawArgs) {
       const args = asRecord(rawArgs);
       const startedAt = Date.now();
-      const credFile = resolve(String(config.credFile ?? DEFAULT_CRED_FILE));
+      const credFile = resolve(String(config.credFile ?? defaultCredFile()));
       const creds = { main: args.main, ramUser: args.ramUser, password: args.password };
       let missing = missingCreds(creds);
       if (missing.length > 0) {
