@@ -51,7 +51,7 @@ plugin_manager install_bundle <本目录绝对路径>
 
 > **工作区隔离提醒**：以 `link:` 方式开发时，插件目录就位于工作区内（如 `plugins/dsh-midscene/`）。`link:` 安装**不会**自动把它写进你项目的 `.gitignore`——提交前确认 `<workspace>/.gitignore` 含 `plugins/` 或 `plugins/dsh-midscene/`，避免把插件仓库混进业务仓库；换工作区调用 UI 工具会被 `E_WORKSPACE_MISMATCH` 拒绝（先 `.gitignore` 对齐、再 `ui_close()` 重开）。
 
-插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 23 个工具（21 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
+插件是标准的 DSH bundle 包（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`）：安装后在「设置 → 插件」里能看到 `midscene`，工具面自动出现 24 个工具（22 个 UI 工具 + 2 个执行工具）。配置里不需要写任何本机绝对路径——`workspace` 取会话工作目录、`runnerPath` 由插件自身目录推导。
 
 > `workspace` 解析顺序：会话 header 的 `cwd` → `ctx.workingDirectory.get(session)` → 配置里的 `workspace` → 宿主 cwd；证据默认落 `<workspace>/_tmp/midscene_run/<runId>/`。
 
@@ -106,6 +106,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `ui_report` | 取本次会话 HTML 报告、截图清单、actions.jsonl 路径；`failures`（失败动作明细）、`video`（录屏文件）；`prune:true` 清理（删 HTML 报告、截图只留 `keep` 张，默认 20） | `prune`、`keep` |
 | `ui_probe` | DOM 探针：按 selector 返回 text/disabled/title/aria-label/可见性/坐标/颜色 + 悬停 tooltip + `allInView`，替代手写 JS 取证 | `selector`、`limit`、`hoverTooltip` |
 | `ui_network` | 网络取证：汇总本次 run 的请求数、4xx/5xx 与失败请求、最慢 5 条；`save:true` 时把完整列表写到 `<runId>/network.json` | `save` |
+| `ui_stats` | 运行统计：聚合最近 N 天（默认 7）actions.jsonl，返回调用数、失败率、p50/p95 与按工具分布；`save:true` 写 `_analysis/midscene/stats.json` | `days`、`save` |
 | `ui_pipeline` | 跑内置流水线：triage 诊断 / eval golden 评估 / evidence 截图取证 | `pipeline`、`url`、`problem`、`out` 等 |
 | `ui_screenshot` | 截图到指定目录 | `outPath`、`fullPage` |
 | `ui_tabs` | 列出标签页；传下标则切换 | `index` |
@@ -157,7 +158,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 ```
 DSH 宿主进程
  └─ index.js（Host-only 插件，零依赖）
-├─ 23 个工具（21 UI + 2 执行）
+├─ 24 个工具（22 UI + 2 执行）
      └─ RunnerBridge（stdio JSON Lines，串行，单 runner）
           └─ runner/bridge.mjs（子进程，cwd=会话工作区，经 DSH_MIDSCENE_WORKSPACE 传入）
                ├─ @midscene/web 的 PlaywrightPageAgent
