@@ -80,6 +80,11 @@ export const Config = schema
     allowPrivateHosts: schema.boolean().volatile(),
     /** ui_upload 的目标站点 host 白名单（默认空=禁止上传，避免本地文件外发）。 */
     uploadHosts: schema.array(schema.string()).volatile(),
+    /** 运行目录保留：最近 maxRuns 个 run 保留完整内容，更旧的瘦身；整体超过 maxMB 时从最旧整删。 */
+    runRetention: schema.object({
+      maxRuns: schema.number().min(1).step(1).default(50),
+      maxMB: schema.number().min(0).step(1).default(500),
+    }),
     /** 模型来源：`dsh`=复用 DSH 已配置模型；`custom`=页面直接填写；`envFile`=从 env 文件读取。 */
     modelMode: schema.string().volatile(),
     /** 复用模式下选择的 provider / model（空=跟随 DSH 默认模型）。 */
@@ -267,8 +272,8 @@ const CHILD_ENV_EXACT = new Set(
 );
 const CHILD_ENV_PREFIXES = ['MIDSCENE_', 'DSH_MIDSCENE_'];
 
-/** 构造 runner 的环境：白名单 + 工作区 + 上传白名单。 */
-export function childEnvFor(workspace, uploadHosts = []) {
+/** 构造 runner 的环境：白名单 + 工作区 + 上传白名单 + 保留策略。 */
+export function childEnvFor(workspace, uploadHosts = [], retention = null) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     const upper = key.toUpperCase();
@@ -277,16 +282,18 @@ export function childEnvFor(workspace, uploadHosts = []) {
   }
   env.DSH_MIDSCENE_WORKSPACE = workspace;
   if (Array.isArray(uploadHosts) && uploadHosts.length > 0) env.MIDSCENE_UPLOAD_HOSTS = uploadHosts.join(',');
+  if (retention) env.DSH_MIDSCENE_RUN_RETENTION = JSON.stringify(retention);
   return env;
 }
 
 class RunnerBridge {
-  constructor({ runnerPath, workspace, envFile, modelEnv, uploadHosts }) {
+  constructor({ runnerPath, workspace, envFile, modelEnv, uploadHosts, retention }) {
     this.runnerPath = runnerPath;
     this.workspace = resolve(workspace);
     this.envFile = envFile;
     this.modelEnv = modelEnv || { source: 'env-file', envFile };
     this.uploadHosts = Array.isArray(uploadHosts) ? uploadHosts.slice() : [];
+    this.retention = retention ? { maxRuns: Number(retention.maxRuns), maxMB: Number(retention.maxMB) } : null;
     this.child = null;
     this.rl = null;
     this.nextId = 1;
@@ -299,9 +306,14 @@ class RunnerBridge {
     this.uploadHosts = Array.isArray(list) ? list.slice() : [];
   }
 
+  /** 更新运行目录保留策略；自管的 runner 需重启（下次 close/open）才生效。 */
+  setRetention(retention) {
+    this.retention = retention ? { maxRuns: Number(retention.maxRuns), maxMB: Number(retention.maxMB) } : null;
+  }
+
   /** 子进程（runner 与 pipelines）应继承的环境：内联模型直接注入，文件模式传指针。 */
   childEnv() {
-    const env = childEnvFor(this.workspace, this.uploadHosts);
+    const env = childEnvFor(this.workspace, this.uploadHosts, this.retention);
     if (this.modelEnv?.source === 'inline') {
       // 内联模型：显式覆盖，并清掉可能残留的 env 文件指针
       Object.assign(env, this.modelEnv.vars);
@@ -494,6 +506,37 @@ function asRecord(value) {
 
 function toErrorPayload(err) {
   return { class: err?.dshClass || err?.name || 'Error', message: String(err?.message || err).slice(0, 600) };
+}
+
+/** 运行目录占用（供 ui_stats 展示；读取失败返回 null，不影响统计）。 */
+function runsDisk(workspace, retention) {
+  try {
+    const root = join(workspace, '_tmp', 'midscene_run');
+    if (!existsSync(root)) return { runs: 0, mb: 0, maxRuns: retention?.maxRuns ?? '-', maxMB: retention?.maxMB ?? '-' };
+    let runs = 0;
+    let bytes = 0;
+    for (const name of readdirSync(root)) {
+      const dir = join(root, name);
+      const st = statSync(dir, { throwIfNoEntry: false });
+      if (!st?.isDirectory()) continue;
+      runs += 1;
+      bytes += dirBytes(dir);
+    }
+    return { runs, mb: Math.round((bytes / 1024 / 1024) * 10) / 10, maxRuns: retention?.maxRuns ?? '-', maxMB: retention?.maxMB ?? '-' };
+  } catch {
+    return null;
+  }
+}
+
+function dirBytes(dir) {
+  let sum = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    try {
+      sum += entry.isDirectory() ? dirBytes(path) : statSync(path).size;
+    } catch {}
+  }
+  return sum;
 }
 
 // 失败台账装饰器：工具自身把失败包成 { ok:false } 返回（不抛），所以在出口处记账。
@@ -1180,7 +1223,7 @@ function buildUiTools(bridge, config) {
     name: 'ui_stats',
     isConcurrencySafe: () => true,
     description:
-      '运行统计：聚合同一工作区最近 N 天（默认 7）的 actions.jsonl，返回调用数、ok/失败率、p50/p95 耗时与按工具分布；save:true 时写 _analysis/midscene/stats.json。',
+      '运行统计：聚合同一工作区最近 N 天（默认 7）的 actions.jsonl，返回调用数、ok/失败率、p50/p95 耗时、按工具分布，以及运行目录磁盘占用（run 数/体积/保留策略）；save:true 时写 _analysis/midscene/stats.json。',
     parameters: compileParameters({
       days: { type: 'number', description: '统计窗口（天，1–90，默认 7）。' },
       save: { type: 'boolean', description: '是否把结果写入 _analysis/midscene/stats.json（默认 false）。' },
@@ -1195,6 +1238,9 @@ function buildUiTools(bridge, config) {
           `ui_stats: ${ok ? 'ok' : 'failed'}`,
           `window: ${d.days ?? '-'} d  runs: ${d.runs ?? 0}  calls: ${d.calls ?? 0}  fail: ${d.fail ?? 0} (${d.failRate == null ? '-' : (d.failRate * 100).toFixed(1) + '%'})`,
           `latency: p50 ${d.p50 ?? '-'}ms  p95 ${d.p95 ?? '-'}ms`,
+          ...(d.disk
+            ? [`disk: ${d.disk.runs} runs  ${d.disk.mb}MB  (retention: 最近 ${d.disk.maxRuns} 个 / ≤${d.disk.maxMB}MB)`]
+            : []),
           ...byTool.map((t) => `tool ${t.tool}: ${t.calls} calls, fail ${t.fail}, avg ${t.avgMs ?? '-'}ms`),
           ...(d.savedPath ? [`saved: ${d.savedPath}`] : []),
         ];
@@ -1204,6 +1250,7 @@ function buildUiTools(bridge, config) {
       const startedAt = Date.now();
       try {
         const data = await bridge.call('stats', asRecord(rawArgs));
+        data.disk = runsDisk(bridge.workspace, bridge.retention);
         return shell({ ok: true, data, startedAt, summary: `${data.calls ?? 0} 次调用，失败 ${data.fail ?? 0}` });
       } catch (err) {
         return shell({ ok: false, data: null, startedAt, summary: 'stats 失败', error: toErrorPayload(err) });
@@ -1781,6 +1828,13 @@ export function apply(ctx, config = {}) {
     blocked: patternList(configValue(config.blockedUrlPatterns)),
     allowPrivate: configValue(config.allowPrivateHosts) === true,
     uploadHosts: toStringList(configValue(config.uploadHosts)),
+    retention: (() => {
+      const raw = configValue(config.runRetention) ?? {};
+      return {
+        maxRuns: Number.isFinite(Number(raw.maxRuns)) ? Math.max(1, Math.trunc(Number(raw.maxRuns))) : 50,
+        maxMB: Number.isFinite(Number(raw.maxMB)) ? Math.max(0, Math.trunc(Number(raw.maxMB))) : 500,
+      };
+    })(),
     model: {
       mode: String(configValue(config.modelMode) || 'dsh').trim() || 'dsh',
       dshProvider: String(configValue(config.dshProvider) || '').trim(),
@@ -1842,7 +1896,13 @@ export function apply(ctx, config = {}) {
     ctx.logger?.warn?.(`[dsh-midscene] runner 依赖未安装，请先运行：${SETUP_HINT}`);
   }
   const runnerReady = existsSync(runnerPath) && existsSync(RUNNER_DEPS_DIR);
-  const bridge = new RunnerBridge({ runnerPath, workspace, envFile, modelEnv: { source: 'env-file', envFile } });
+  const bridge = new RunnerBridge({
+    runnerPath,
+    workspace,
+    envFile,
+    modelEnv: { source: 'env-file', envFile },
+    retention: settingsNow().retention,
+  });
   const disabled = process.env.DSH_MIDSCENE_DISABLE === '1';
   if (disabled) {
     ctx.logger?.warn?.('[dsh-midscene] DSH_MIDSCENE_DISABLE=1，本次不注册任何 ui_* 工具（exec_ps/exec_http 保留）。');
@@ -1934,6 +1994,7 @@ export function apply(ctx, config = {}) {
         }
       bridge.useSettings({ runnerPath: settings.runnerPath, modelEnv });
       bridge.setUploadHosts(settings.uploadHosts);
+      bridge.setRetention(settings.retention);
         if (tool.name === 'ui_open' || tool.name === 'ui_login') {
           const a = args || {};
           const target =

@@ -135,7 +135,10 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `uploadHosts` | `[]` | `ui_upload` 只允许上传到这些站点（host 精确匹配）；默认空=一律拒绝，避免把本地文件外发给任意站点 |
 | `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
 | `timeoutMs` | `100000` | 单次 UI 调用上限；执行工具固定 120000 |
+| `runRetention` | `{ maxRuns: 50, maxMB: 500 }` | 运行目录保留策略：超出 `maxRuns` 的旧 run 只删 `midscene/`、`screenshots/`、视频（保留 `actions.jsonl` 供统计）；总体积超过 `maxMB` 时从最旧整删；当前 run 永不删 |
 | 环境变量 `DSH_MIDSCENE_DISABLE` | 未设置 | 设为 `1` 时不注册任何 `ui_*` 工具（应急熔断），`exec_ps`/`exec_http` 保留 |
+| 环境变量 `DSH_MIDSCENE_CHROME_CHANNEL` | `chrome` | 浏览器通道：`chrome` / `msedge` / `chromium`（仅 Chromium 系；Edge 于 2026-12-17 实测可用） |
+| 环境变量 `DSH_MIDSCENE_RUN_RETENTION` | 同上 | 以 JSON 覆盖 `runRetention`，如 `{"maxRuns":20,"maxMB":300}` |
 
 ### 设置页（0.3.1）
 
@@ -191,6 +194,7 @@ node --test "tests/*.test.mjs"
 ```
 
 - `npm test` 与最后一条等价；CI 在 Ubuntu/Windows × Node 22.19/24 上跑同样检查。
+- 可靠性/性能基线：`node scripts/bench.mjs [--rounds 8] [--only fixture|external]` 反复 open+screenshot，输出 ok 率与 p50/p95，并写 `_analysis/midscene/bench-latest.json` 供前后对比（不进 CI，避免外网抖动误报）。
 - 跑 golden 需要先 `npm install`（拉 `@midscene/web`、Playwright 与 Chromium）。
 - 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 - 不装 DSH 也能用：`node scripts/midscene-cli.mjs <open|act|assert|ask|shot|tabs|record|login|login-code|status|report|close>`，把 runner 当常驻子进程，单次会话内可连续下命令（`--url/--prompt/--out/--code` 等参数）；底层协议与文档见 [runner/README.md](runner/README.md)。
@@ -229,6 +233,9 @@ node --test "tests/*.test.mjs"
 - `exec_ps` 白名单只放行项目脚本与只读命令（`node scripts/*`、`git` 只读子命令、`rg`、`where`、`pytest`），`Get-Process`/`powershell -Command` 一类会被 `E_BLOCKED_COMMAND` 拒绝——需要进程快照时用宿主自带的 `pwsh` 工具。
 - `ui_query` 由模型抽取，页面无内容或 `demand` 含糊时可能返回空数组；此时 `data.warning` 会提示，不要当成"页面确实没有数据"。
 - `ui_tap` / `ui_input` / `ui_boolean` 是即时操作，不做多步规划；连续多步仍用 `ui_act`。
+- 浏览器只覆盖 Chromium 系（Chrome 默认、Edge 经 `DSH_MIDSCENE_CHROME_CHANNEL=msedge` 实测可用），Firefox/WebKit 未验证也不承诺；`DSH_MIDSCENE_CHROME_CHANNEL` 只影响 `launch`，连 `cdpEndpoint` 时以外部浏览器为准。
+- `ui_record` 必须 `start` 在 `ui_open` 之前（视频挂在浏览器 context 上）；`stop` 会校验视频是否真实落盘、`expectUrl` 是否与停录页面一致，不一致返回 `E_RECORD_MISSING`/`E_RECORD_MISMATCH`，但视频仍保留在 `outDir`。
+- 运行目录默认只保留最近 50 个 run / 总计 500MB：瘦身时保留 `actions.jsonl`，因此 `ui_stats` 的历史统计不会因清理而断档；需要完整历史请调大 `runRetention` 或另存 `_analysis/`。
 - `ui_open` 传 `headless:false` 即“有头运行”（与 `ui_record` 组合可录有头操作）；浏览器已打开时改这些启动参数会报 `E_INVALID_STATE`，需先 `ui_close`。
 - 工具依赖会话工作区：Host 按 `workingDirectory.ensure(agent)` → 会话投影字段解析，解析不到时非控制类工具返回 `E_WORKSPACE_UNKNOWN`（不会退到宿主 profile 目录）；`ui_close` / `ui_status` 不受此限。
 
