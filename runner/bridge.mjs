@@ -28,6 +28,7 @@ function inputSummary(args) {
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
 import { failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
+import { listRuns, parseRetention, planPrune } from "./lib/retention.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let WORKSPACE = process.env.DSH_MIDSCENE_WORKSPACE
@@ -73,7 +74,26 @@ function ensureRun(runId) {
   state.seq = 0;
   state.shotSeq = 0;
   state.videoFile = null;
+  pruneRuns();
   return runId;
+}
+
+/** 按 DSH_MIDSCENE_RUN_RETENTION 收缩运行目录（失败静默，绝不影响本次调用）。 */
+function pruneRuns() {
+  try {
+    const cfg = parseRetention(process.env.DSH_MIDSCENE_RUN_RETENTION);
+    const root = join(WORKSPACE, "_tmp", "midscene_run");
+    if (!existsSync(root)) return;
+    const plan = planPrune(listRuns(root), state.runId, cfg);
+    for (const dir of plan.strip) {
+      rmSync(join(dir, "midscene"), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      rmSync(join(dir, "screenshots"), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+    for (const dir of plan.remove) rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    if (plan.strip.length || plan.remove.length) {
+      logAction({ tool: "retention", stripped: plan.strip.length, removed: plan.remove.length, maxRuns: cfg.maxRuns, maxMB: cfg.maxMB });
+    }
+  } catch {}
 }
 
 function logAction(entry) {
@@ -855,6 +875,7 @@ async function handle(cmd, args = {}) {
       if (args.stop) {
         const dir = state.recordDir;
         const runId = state.runId;
+        const stopUrl = state.page ? state.page.url() : null;
         const pending = await captureVideoPath();
         await rebuildAgent();
         try { if (state.context) await state.context.close(); } catch {}
@@ -862,8 +883,37 @@ async function handle(cmd, args = {}) {
         state.browser = null; state.context = null; state.page = null; state.recordDir = null;
         const video = finalizeVideo(pending, dir, runId);
         state.videoFile = video;
-        logAction({ tool: "record", ok: true, video });
-        return { videoFile: video };
+        // 一致性校验：视频真的落盘了吗？停录时的页面是不是预期那一页？
+        const expectUrl = typeof args.expectUrl === "string" && args.expectUrl ? args.expectUrl : null;
+        let problem = null;
+        if (!video) {
+          problem = { class: "E_RECORD_MISSING", message: "没有拿到视频文件：record start 必须在 open 之前调用（video 挂在浏览器 context 上）" };
+        } else {
+          try {
+            if (statSync(video).size === 0) problem = { class: "E_RECORD_MISSING", message: `视频文件为 0 字节：${video}` };
+          } catch {
+            problem = { class: "E_RECORD_MISSING", message: `视频文件不存在：${video}` };
+          }
+        }
+        if (!problem && expectUrl && stopUrl && !stopUrl.startsWith(expectUrl)) {
+          problem = {
+            class: "E_RECORD_MISMATCH",
+            message: `停止录制时页面是 ${stopUrl}，与 expectUrl ${expectUrl} 不符；视频已保存：${video ?? "(未拿到)"}`,
+          };
+        }
+        logAction({
+          tool: "record",
+          ok: !problem,
+          video,
+          pageUrl: stopUrl,
+          ...(problem ? { error: { class: problem.class, message: problem.message } } : {}),
+        });
+        if (problem) {
+          const e = new Error(problem.message);
+          e.__class = problem.class;
+          throw e;
+        }
+        return { videoFile: video, pageUrl: stopUrl };
       }
       if (state.browser || state.context) {
         const e = new Error("record 必须在 open 之前启动");
