@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-17
+
+### 修复
+- **红线拦截不再用 `context.route`**：Chrome 159 + Playwright 1.66 下，任何 `context.route()` 都会让主文档导航 `net::ERR_FAILED`（`ui_open` 全站失败）。改为「事前 guard + 动作后 URL 复检」：`ui_open` 预检目标 URL，`ui_open`/`ui_act`/`ui_tap`/`ui_input` 结束后复检落点，命中返回 `E_BLOCKED_URL` 并停止交互。
+- **跨进程传参修正**：`blockedUrlPatterns` 以 regex 源码字符串传给 runner（RegExp 经 JSON 变成 `{}`，会被解释成 `/[object Object]/`）。
+- **子进程环境**：保留 `ELECTRON_RUN_AS_NODE=1`（0.6.0 白名单收得过紧会让 runner 起不来），其余仍按白名单透传。
+
+### 变更
+- **runner 依赖升级**：`playwright`/`@playwright/test` 1.55.0 → 1.66.0（对齐本机 Chrome 159）；新增 `postBlockedReason()` 到 `lib/policy.mjs`（可单测，URL + path/query 双匹配）。
+- 删除 177MB 历史会话报告目录（`_analysis/midscene/20261215T162429-7eec`，报告已固定在 `_tmp` 并受 0.6.x 清理策略约束）。
+
+### 说明
+- 本版为 0.6.0 之后的第一个补丁发布（不含新功能，只含稳定性/安全修复）。
+
 ## [0.6.0] - 2026-12-17
 
 ### 安全
