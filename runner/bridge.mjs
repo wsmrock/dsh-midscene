@@ -10,7 +10,7 @@
 import { chromium } from "playwright";
 import { PlaywrightPageAgent } from "@midscene/web/playwright";
 import { postBlockedReason } from "../lib/policy.mjs";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -254,6 +254,21 @@ async function shot(tag, fullPage = false) {
   return file;
 }
 
+function dirSize(dir) {
+  const walk = (p) => {
+    let total = 0;
+    for (const ent of readdirSync(p, { withFileTypes: true })) {
+      const full = join(p, ent.name);
+      if (ent.isDirectory()) total += walk(full);
+      else {
+        try { total += statSync(full).size; } catch {}
+      }
+    }
+    return total;
+  };
+  try { return walk(dir); } catch { return 0; }
+}
+
 function reportPath() {
   const dir = process.env.MIDSCENE_RUN_DIR;
   if (!dir) return null;
@@ -315,6 +330,22 @@ async function handle(cmd, args = {}) {
     }
     case "report": {
       const dir = state.runDir;
+      const keep = Math.min(Math.max(Number(args.keep) || 20, 1), 200);
+      let pruned = null;
+      if (args.prune) {
+        const before = dirSize(dir);
+        const shotsDir = join(dir, "screenshots");
+        try {
+          const files = readdirSync(shotsDir).filter((f) => f.endsWith(".png")).sort();
+          for (const f of files.slice(0, Math.max(files.length - keep, 0))) rmSync(join(shotsDir, f), { force: true });
+        } catch {}
+        try {
+          rmSync(join(dir, "midscene"), { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
+        } catch {
+          // 报告文件可能仍被浏览器/写入句柄占用：本次跳过删除，下次 prune 再清
+        }
+        pruned = { bytesBefore: before, bytesAfter: dirSize(dir), keptScreenshots: keep };
+      }
       let shots = [];
       try {
         shots = readdirSync(join(dir, "screenshots"))
@@ -326,11 +357,12 @@ async function handle(cmd, args = {}) {
       return {
         runId: state.runId,
         runDir: dir,
-        reportPath: reportPath(),
+        reportPath: pruned ? (existsSync(reportPath() ?? "") ? reportPath() : null) : reportPath(),
         screenshots: shots.slice(-40),
         actionsFile: state.actionsFile,
         video: state.videoFile ?? null,
         failures: failureRows(rows).slice(-20),
+        ...(pruned ? { pruned } : {}),
       };
     }
 
@@ -766,6 +798,73 @@ async function handle(cmd, args = {}) {
       const png = await shot("shot", fullPage);
       logAction({ tool: "screenshot", pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
       return { file: png };
+    }
+    case "probe": {
+      if (!state.page) {
+        const e = new Error("no page; call open first");
+        e.__class = "E_INVALID_STATE";
+        throw e;
+      }
+      if (!args.selector) {
+        const e = new Error("probe 需要 selector");
+        e.__class = "E_INVALID_INPUT";
+        throw e;
+      }
+      const t0 = Date.now();
+      const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+      const base = await state.page.evaluate(
+        ({ selector, limit }) => {
+          const nodes = [...document.querySelectorAll(selector)].slice(0, limit);
+          const items = nodes.map((el) => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            return {
+              text: (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 200),
+              tag: el.tagName.toLowerCase(),
+              disabled:
+                !!el.disabled ||
+                el.getAttribute("aria-disabled") === "true" ||
+                el.classList.contains("disabled") ||
+                el.classList.contains("is-disabled"),
+              title: el.getAttribute("title") || "",
+              ariaLabel: el.getAttribute("aria-label") || "",
+              ariaDisabled: el.getAttribute("aria-disabled") || "",
+              visible: !!(el.offsetParent !== null || (cs.position === "fixed" && cs.display !== "none")),
+              rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+              cursor: cs.cursor,
+              opacity: cs.opacity,
+              color: cs.color,
+            };
+          });
+          return { count: nodes.length, items, vw: innerWidth, vh: innerHeight };
+        },
+        { selector: args.selector, limit },
+      );
+      // 悬停 tooltip：只对前 5 个可见元素采样，避免 probe 变慢
+      const tooltips = [];
+      if (args.hoverTooltip !== false) {
+        const handles = await state.page.locator(args.selector).elementHandles();
+        for (const el of handles.slice(0, 5)) {
+          try {
+            await el.hover({ timeout: 1500 });
+            await state.page.waitForTimeout(300);
+          } catch {}
+        }
+        try {
+          tooltips.push(
+            ...(await state.page.evaluate(() =>
+              [...document.querySelectorAll('[role="tooltip"], [class*="tooltip"], [class*="popper"]')]
+                .filter((n) => n.offsetParent !== null || getComputedStyle(n).position === "fixed")
+                .map((n) => (n.textContent || "").trim().slice(0, 200))
+                .filter(Boolean),
+            )),
+          );
+        } catch {}
+      }
+      const allInView = base.items.every((i) => i.rect.x >= 0 && i.rect.y >= 0 && i.rect.x + i.rect.w <= base.vw && i.rect.y + i.rect.h <= base.vh);
+      const png = await shot("probe").catch(() => null);
+      logAction({ tool: "probe", prompt: args.selector, pageUrl: state.page.url(), latencyMs: Date.now() - t0, ok: true, screenshot: png });
+      return { ...base, tooltips: [...new Set(tooltips)], allInView, screenshot: png };
     }
     case "close": {
       const runId = state.runId;
