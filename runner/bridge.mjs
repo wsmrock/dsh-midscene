@@ -689,8 +689,8 @@ async function handle(cmd, args = {}) {
     }
     case "assert": {
       const agent = await ensureAgent();
-      const retries = Math.max(0, Number(args.retries) || 0);
-      const interval = Math.max(0, Number(args.intervalMs) || 3000);
+      const retries = Math.min(3, Math.max(0, Number(args.retries) || 0));
+      const interval = Math.min(5000, Math.max(200, Number(args.intervalMs) || 3000));
       const t0 = Date.now();
       let lastErr = null;
       for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -1109,20 +1109,32 @@ async function handle(cmd, args = {}) {
       }
       return { days, runs: runs.length, ...agg, savedPath };
     }
+/** 统一收尾：关 agent、按模式关 context/browser、收视频、清 state（close 与 SIGTERM 共用）。 */
+async function teardown() {
+  const runId = state.runId;
+  const recordDir = state.recordDir;
+  const cdp = !!state.cdpEndpoint;
+  const pending = await captureVideoPath().catch(() => null);
+  try { if (state.agent) await state.agent.destroy(); } catch {}
+  try { if (state.context) await state.context.close(); } catch {}
+  if (!cdp) {
+    try { if (state.browser) await state.browser.close(); } catch {}
+  }
+  const video = finalizeVideo(pending, recordDir, runId);
+  if (video) {
+    state.videoFile = video;
+    logAction({ tool: "record", ok: true, video, stoppedBy: "close" });
+  }
+  state.agent = null; state.browser = null; state.context = null; state.page = null;
+  state.recordDir = null; state.net = null; state.cdpEndpoint = null; state.runId = null;
+  return { closed: true, runId, video: video ?? null };
+}
+
+/** 每条命令的硬超时（毫秒）：串行链上一条挂死会堵住后续所有命令。 */
+const CMD_DEADLINE = { open: 90000, act: 120000, assert: 120000, query: 90000, login: 130000, upload: 120000, record: 60000, default: 30000 };
+
     case "close": {
-      const runId = state.runId;
-      const recordDir = state.recordDir;
-      const pending = await captureVideoPath();
-      try { if (state.agent) await state.agent.destroy(); } catch {}
-      try { if (state.context) await state.context.close(); } catch {}
-      try { if (state.browser) await state.browser.close(); } catch {}
-      const video = finalizeVideo(pending, recordDir, runId);
-      if (video) {
-        state.videoFile = video;
-        logAction({ tool: "record", ok: true, video, stoppedBy: "close" });
-      }
-      state.agent = null; state.browser = null; state.context = null; state.page = null; state.recordDir = null; state.net = null;
-      return { closed: true, runId };
+      return await teardown();
     }
     default: {
       const e = new Error(`unknown cmd: ${cmd}`);
@@ -1146,7 +1158,21 @@ async function handleLine(s) {
     return;
   }
   try {
-    const result = await handle(req.cmd, req.args || {});
+    const budget = CMD_DEADLINE[req.cmd] ?? CMD_DEADLINE.default;
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const e = new Error(`命令 ${req.cmd} 超过 ${budget}ms 未完成，已返回超时（底层操作可能仍在收尾）`);
+        e.__class = "E_CMD_TIMEOUT";
+        reject(e);
+      }, budget);
+    });
+    let result;
+    try {
+      result = await Promise.race([handle(req.cmd, req.args || {}), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
     process.stdout.write(JSON.stringify({ id: req.id, ok: true, result }) + "\n");
   } catch (err) {
     let cls = err.__class || err.name || "Error";
@@ -1184,7 +1210,7 @@ rl.on("line", (line) => {
 
 async function shutdown() {
   try {
-    if (state.browser) await state.browser.close();
+    await Promise.race([teardown(), new Promise((resolve) => setTimeout(resolve, 5000))]);
   } catch {}
   process.exit(0);
 }
