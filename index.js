@@ -17,6 +17,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appendFailure, failureRecord, groupFailures, ledgerPath, readFailures } from './lib/ledger.mjs';
+import { checkRunnerFile, firstErrorLine, resolveRunnerPath } from './lib/paths.mjs';
 import {
   DEFAULT_BLOCKED_URL_PATTERNS,
   DEFAULT_HTTP_HOSTS,
@@ -72,6 +73,8 @@ export const Config = schema
     workspace: schema.string(),
     /** runner 入口路径（缺省 plugins/dsh-midscene/runner/bridge.mjs）。 */
     runnerPath: schema.string().volatile(),
+    /** 插件自带 runner 的绝对路径（只读展示用：设置页 placeholder / ui_status）。 */
+    runnerPathDefault: schema.string().volatile().default(resolve(dirname(fileURLToPath(import.meta.url)), 'runner', 'bridge.mjs')),
     /** Midscene 模型 env 文件路径（缺省 ~/.dsh/secrets/midscene-model.env）。 */
     envFile: schema.string().volatile(),
     /** 只读红线 URL 正则（每项为正则源码），命中即拒绝打开/登录。 */
@@ -330,6 +333,15 @@ class RunnerBridge {
 
   ensureChild() {
     if (this.child) return this.child;
+    const problem = checkRunnerFile(this.runnerPath);
+    if (!problem.ok) {
+      const err = new Error(problem.message);
+      err.dshClass = problem.code;
+      err.__class = problem.code;
+      throw err;
+    }
+    // 每次拉起都是新进程：清掉上一次的 stderr，避免崩溃信息串台。
+    this.stderrTail = [];
     const env = this.childEnv();
     const child = spawn(process.execPath, [this.runnerPath], {
       cwd: this.workspace,
@@ -354,7 +366,7 @@ class RunnerBridge {
       if (this.child !== child) return;
       this.child = null;
       this.rl = null;
-      this.failPending(new Error('midscene runner 意外退出：' + this.stderrTail.slice(-3).join(' ').slice(-400)));
+      this.failPending(new Error('midscene runner 意外退出：' + firstErrorLine(this.stderrTail.join(''))));
     };
     child.on('exit', onGone);
     child.on('error', onGone);
@@ -380,6 +392,17 @@ class RunnerBridge {
    */
   useSettings(settings) {
     if (!settings) return;
+    // 先把 runner 入口算出来并校验，再动任何状态：坏路径不应顺带杀掉正在跑的浏览器。
+    const nextRunner = resolveRunnerPath(settings.runnerPath, this.workspace, '');
+    if (nextRunner !== '') {
+      const problem = checkRunnerFile(nextRunner);
+      if (!problem.ok) {
+        const err = new Error(problem.message);
+        err.dshClass = problem.code;
+        err.__class = problem.code;
+        throw err;
+      }
+    }
     if (settings.modelEnv) {
       const next = JSON.stringify(settings.modelEnv);
       const prev = JSON.stringify(this.modelEnv);
@@ -392,12 +415,9 @@ class RunnerBridge {
     if (typeof settings.envFile === 'string' && settings.envFile.trim() !== '') {
       this.envFile = resolve(settings.envFile);
     }
-    if (typeof settings.runnerPath === 'string' && settings.runnerPath.trim() !== '') {
-      const next = resolve(settings.runnerPath);
-      if (next !== this.runnerPath) {
-        if (this.child) this.stop();
-        this.runnerPath = next;
-      }
+    if (nextRunner !== '' && nextRunner !== this.runnerPath) {
+      if (this.child) this.stop();
+      this.runnerPath = nextRunner;
     }
   }
 
@@ -429,7 +449,7 @@ class RunnerBridge {
     }
   }
 
-  call(cmd, args = {}, timeoutMs = UI_CALL_TIMEOUT_MS) {
+  async call(cmd, args = {}, timeoutMs = UI_CALL_TIMEOUT_MS) {
     if (this.child && (!this.child.stdin || !this.child.stdin.writable)) this.stop();
     const child = this.ensureChild();
     const id = this.nextId++;
@@ -453,6 +473,7 @@ class RunnerBridge {
     const child = this.child;
     this.child = null;
     this.rl = null;
+    this.stderrTail = [];
     this.failPending(new Error('插件已停止，进行中的 midscene 调用被取消'));
     if (child) {
       try { child.stdin.end(); } catch {}
@@ -564,7 +585,7 @@ function withFailureLedger(workspaceOf, tools) {
   return tools;
 }
 
-function buildUiTools(bridge, config) {
+function buildUiTools(bridge, config, runnerInfo) {
   // volatile 字段可能被设置页实时改写：每次调用时再读，不能 capture 快照。
   const blockedNow = () => {
     const value = config.blockedUrlPatterns;
@@ -1350,6 +1371,7 @@ function buildUiTools(bridge, config) {
           `page: ${d?.pageUrl ?? '-'}`,
           `runId: ${asRecord(value).runId ?? d?.runId ?? '-'}`,
           `runDir: ${d?.runDir ?? '-'}`,
+          ...(d?.runner ? [`runner: ${d.runner.path} (${d.runner.source}, ${d.runner.check?.ok ? 'ok' : d.runner.check?.message})`] : []),
           ...(d?.stats ? [`stats: ${d.stats.calls} calls, ok ${Math.round((d.stats.okRate ?? 0) * 100)}%, p95 ${d.stats.p95ms}ms, fail ${d.stats.fail}`] : []),
           ...(d?.runStats ? [`metrics: ${d.runStats.calls} calls, okRate ${d.runStats.failRate == null ? '-' : Math.round((1 - d.runStats.failRate) * 100) + '%'}, p50 ${d.runStats.p50 ?? '-'}ms, p95 ${d.runStats.p95 ?? '-'}ms`] : []),
           ...(Array.isArray(d?.recent) ? d.recent.map((r) => `recent: #${r.seq ?? '-'} ${r.tool} ${r.ok ? 'ok' : 'fail'}${r.latencyMs != null ? ` ${r.latencyMs}ms` : ''}${r.errorClass ? ` ${r.errorClass}` : ''}`) : []),
@@ -1361,11 +1383,12 @@ function buildUiTools(bridge, config) {
     },
     async execute(rawArgs) {
       const startedAt = Date.now();
+      const runner = runnerInfo();
       try {
         const data = await bridge.call('status', asRecord(rawArgs));
-        return shell({ ok: true, runId: data.runId ?? null, data, startedAt, summary: `浏览器${data.browser === 'running' ? '运行中' : '未启动'}` });
+        return shell({ ok: true, runId: data.runId ?? null, data: { ...data, runner }, startedAt, summary: `浏览器${data.browser === 'running' ? '运行中' : '未启动'}` });
       } catch (err) {
-        return shell({ ok: false, data: null, startedAt, summary: 'status 失败', error: toErrorPayload(err) });
+        return shell({ ok: false, runId: null, data: { runner }, startedAt, summary: 'status 失败', error: toErrorPayload(err) });
       }
     },
   });
@@ -1822,8 +1845,11 @@ export function withinRoot(root, target) {
 }
 
 export function apply(ctx, config = {}) {
+  // runner 相对路径的解析根：初始化时为配置 workspace，会话确定后随 bridge.workspace 更新，
+  // 保证 preflight 与真正 spawn 用的是同一个根（见评审 P1-3）。
+  let runnerRoot = null;
   const settingsNow = () => ({
-    runnerPath: resolve(configValue(config.runnerPath) || DEFAULT_RUNNER_PATH),
+    runnerPath: resolveRunnerPath(configValue(config.runnerPath), runnerRoot ?? workspace, DEFAULT_RUNNER_PATH),
     envFile: resolve(configValue(config.envFile) || DEFAULT_ENV_FILE),
     blocked: patternList(configValue(config.blockedUrlPatterns)),
     allowPrivate: configValue(config.allowPrivateHosts) === true,
@@ -1890,12 +1916,36 @@ export function apply(ctx, config = {}) {
   };
   const workspace = resolve(configValue(config.workspace) || process.cwd());
   const { runnerPath, envFile } = settingsNow();
-  if (!existsSync(runnerPath)) {
-    ctx.logger?.warn?.(`[dsh-midscene] runner 不存在：${runnerPath}`);
+  const startupCheck = checkRunnerFile(runnerPath);
+  if (!startupCheck.ok) {
+    ctx.logger?.warn?.(`[dsh-midscene] ${startupCheck.message}；调用 UI 工具时会再次校验。`);
   } else if (!existsSync(RUNNER_DEPS_DIR)) {
     ctx.logger?.warn?.(`[dsh-midscene] runner 依赖未安装，请先运行：${SETUP_HINT}`);
   }
-  const runnerReady = existsSync(runnerPath) && existsSync(RUNNER_DEPS_DIR);
+  /** 每次调用前重算：覆盖「插件加载后改坏 runnerPath」的盲区。 */
+  const runnerProblem = () => {
+    const problem = checkRunnerFile(settingsNow().runnerPath);
+    if (!problem.ok) return problem;
+    if (!existsSync(RUNNER_DEPS_DIR)) {
+      return { ok: false, code: 'E_RUNNER_DEPS_MISSING', message: `runner 依赖未安装：请先运行 ${SETUP_HINT}` };
+    }
+    return { ok: true, code: null, message: '' };
+  };
+  /** 设置页/ui_status 用的 runner 诊断快照。 */
+  const runnerInfo = () => {
+    const current = settingsNow().runnerPath;
+    const configured = String(configValue(config.runnerPath) ?? '').trim() !== '';
+    const check = checkRunnerFile(current);
+    // 默认入口缺失 = 插件安装不完整，和“用户填错路径”是两类问题，提示要说清。
+    if (!check.ok && !configured) {
+      return {
+        path: current,
+        source: 'default',
+        check: { ...check, message: `${check.message}（插件安装不完整：缺少自带的 runner/bridge.mjs，请重装插件）` },
+      };
+    }
+    return { path: current, source: configured ? 'config' : 'default', check };
+  };
   const bridge = new RunnerBridge({
     runnerPath,
     workspace,
@@ -1903,6 +1953,7 @@ export function apply(ctx, config = {}) {
     modelEnv: { source: 'env-file', envFile },
     retention: settingsNow().retention,
   });
+  runnerRoot = bridge.workspace;
   const disabled = process.env.DSH_MIDSCENE_DISABLE === '1';
   if (disabled) {
     ctx.logger?.warn?.('[dsh-midscene] DSH_MIDSCENE_DISABLE=1，本次不注册任何 ui_* 工具（exec_ps/exec_http 保留）。');
@@ -1934,19 +1985,25 @@ export function apply(ctx, config = {}) {
     }
     return null;
   };
-  const uiTools = buildUiTools(bridge, config);
+  const uiTools = buildUiTools(bridge, config, runnerInfo);
   const activeUiTools = disabled ? [] : uiTools;
   const CONTROL_TOOLS = new Set(['ui_close', 'ui_status']);
   const PATH_ARGS = { ui_upload: 'files', ui_screenshot: 'outPath', ui_record: 'outDir' };
   for (const tool of activeUiTools) {
     const run = tool.execute;
     tool.execute = async (args, exec) => {
-      if (!runnerReady) {
-        throw Object.assign(new Error(`runner 依赖未安装或缺少 runner 文件：请先运行 ${SETUP_HINT}`), {
-          __class: 'E_RUNNER_DEPS_MISSING',
-        });
-      }
+      // 控制类工具（ui_status / ui_close）必须在 runner 不可用时仍能工作：
+      // 它们自己的 try/catch 会把“入口不可用”转成 ok:false + runner 诊断。
       const control = CONTROL_TOOLS.has(tool.name);
+      if (!control) {
+        const preflight = runnerProblem();
+        if (!preflight.ok) {
+          throw Object.assign(new Error(preflight.message), {
+            __class: preflight.code,
+            dshClass: preflight.code,
+          });
+        }
+      }
       const ws = await workspaceOf(exec);
       if (!control && !ws) {
         throw Object.assign(
@@ -1959,7 +2016,7 @@ export function apply(ctx, config = {}) {
       }
       const settings = settingsNow();
       let modelEnv = null;
-      if (ws) bridge.useWorkspace(ws);
+      if (ws) { bridge.useWorkspace(ws); runnerRoot = bridge.workspace; }
       if (tool.name === "ui_status" && !ws && !bridge.hasChild()) {
         return shell({
           ok: true,

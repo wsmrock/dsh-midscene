@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
-const SYNTAX_FILES = ['index.js', 'client.js', 'lib/policy.mjs', 'runner/lib/env.mjs', 'runner/bridge.mjs'];
+const SYNTAX_FILES = ['index.js', 'client.js', 'lib/policy.mjs', 'lib/paths.mjs', 'lib/ledger.mjs', 'lib/creds.mjs', 'runner/lib/env.mjs', 'runner/bridge.mjs'];
 const results = [];
 
 function run(name, command, args, options = {}) {

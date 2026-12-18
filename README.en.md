@@ -59,7 +59,7 @@ Since 0.3.0 the plugin ships a client half (`client.js`) that registers **Settin
 | --- | --- |
 | `envFile` | next runner spawn (no reload needed) |
 | `blockedUrlPatterns` | immediately (pre-check on `ui_open`/`ui_login` + `ctx.tools.guard`) |
-| `runnerPath` | restarts the runner on next call |
+| `runnerPath` | troubleshooting only, normally leave empty: empty = the plugin's own `runner/bridge.mjs`; relative paths resolve against the session workspace; must be `.mjs/.js` (bad value → `E_RUNNER_PATH_INVALID`). Changing it restarts the runner on the next call (browser session is lost) |
 
 Empty means "use the default". If the plugin is installed as a directory link, Schemastery loads from `~/.dsh/profiles/*/node_modules`; when absent, the settings page reports "not exposed" while the tools keep working.
 
