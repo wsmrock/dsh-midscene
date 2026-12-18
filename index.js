@@ -23,6 +23,7 @@ import {
   DEFAULT_HTTP_HOSTS,
   checkCommand,
   pickHeaders,
+  postBlockedReason,
   tokenize,
   urlAllowed,
 } from './lib/policy.mjs';
@@ -1820,9 +1821,9 @@ export function blockedUrlReason(url, patterns, opts = {}) {
   if (opts.allowPrivate !== true && isPrivateHost(host)) {
     return `E_BLOCKED_URL: ${host} 是本机/私网地址；如确需访问，请把设置项 allowPrivateHosts 设为 true。`;
   }
-  for (const re of patterns) {
-    if (re.test(url)) return `E_BLOCKED_URL: ${url} 命中只读红线 ${re.source}`;
-  }
+  // R10：与动作后复检共用同一套归一化（大小写 + 百分号编码），避免 /PAY、/%70ay 绕过开屏拦截。
+  const hit = postBlockedReason(url, patterns);
+  if (hit) return `E_BLOCKED_URL: ${url} 命中只读红线（${hit}）`;
   return null;
 }
 
@@ -2033,7 +2034,15 @@ export function apply(ctx, config = {}) {
   const uiTools = buildUiTools(bridge, config, runnerInfo);
   const activeUiTools = disabled ? [] : uiTools;
   const CONTROL_TOOLS = new Set(['ui_close', 'ui_status']);
-  const PATH_ARGS = { ui_upload: 'files', ui_screenshot: 'outPath', ui_record: 'outDir' };
+  // R12：所有会写盘的路径参数都只允许落在当前工作区内。
+  const PATH_ARGS = {
+    ui_upload: 'files',
+    ui_screenshot: 'outPath',
+    ui_record: 'outDir',
+    ui_login: 'storageStatePath',
+    ui_login_code: 'storageStatePath',
+    ui_login_state: 'outPath',
+  };
   for (const tool of activeUiTools) {
     const run = tool.execute;
     tool.execute = async (args, exec) => {

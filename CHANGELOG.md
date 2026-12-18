@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-18
+
+### 变更
+
+- R16：`ui_input` 的结果摘要改为只报字符数，永不回显输入值（避免密码/密钥经会话记录或 actions.jsonl 泄露）；`lib/actions.mjs` 新增 `inputSummary`，bridge 复用。
+- R10：红线匹配（开屏 `blockedUrlReason` 与动作后 `postBlockedReason`）统一做小写与百分号编码归一，`/PAY`、`/%70ay`、`/P%41Y` 不再绕过；query 里出现 order 仍不误伤。
+- R12：工作区路径保护扩展到 `ui_login`/`ui_login_code` 的 `storageStatePath` 与 `ui_login_state` 的 `outPath`，任何写盘路径越界一律 `E_INVALID_INPUT`。
+
+### 测试
+
+- 新增 `tests/rel077.test.mjs` 3 例（大小写/编码归一、无法解析地址、输入摘要不回显）；单测 126/126，`npm run ci` 12/12。
+- 实机：`ui_open(https://example.com/PAY/x)` → `E_BLOCKED_URL`；`ui_screenshot(outPath=C:\Windows\Temp\…)` → `E_INVALID_INPUT`。
+
 ## [0.7.6] - 2026-12-18
 
 ### Changed
