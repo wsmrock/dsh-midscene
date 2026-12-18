@@ -53,12 +53,15 @@ window.__ModuleLoader__.load({
         customFamily: text('customFamily'),
         customApiKey: text('customApiKey'),
         runnerPath: text('runnerPath'),
+        // 只读展示字段（placeholder 用）：不进 KEYS，也不会被 buildOps 下发到 profile。
+        runnerPathDefault: text('runnerPathDefault'),
         envFile: text('envFile'),
         blockedUrlPatterns: Array.isArray(v.blockedUrlPatterns) ? v.blockedUrlPatterns.join('\n') : '',
       };
     }
 
-    const KEYS = Object.keys(seed({}));
+    const READONLY_KEYS = new Set(['runnerPathDefault']);
+    const KEYS = Object.keys(seed({})).filter((key) => !READONLY_KEYS.has(key));
 
     function sameSeed(a, b) {
       return KEYS.every((key) => a[key] === b[key]);
@@ -350,7 +353,7 @@ window.__ModuleLoader__.load({
           ADVANCED_FIELDS.filter((f) => f.key !== 'envFile').map((f) => f.key === 'runnerPath'
             ? field(f.key, f.label, f.hint, h('input', {
               type: 'text',
-              style: inputStyle(true),
+              style: inputStyle(false),
               value: String(current[f.key] || ''),
               disabled,
               placeholder: String(current.runnerPathDefault || 'plugins/dsh-midscene/runner/bridge.mjs'),

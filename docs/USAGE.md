@@ -109,7 +109,7 @@ node scripts/stats.mjs --json     # 结构化输出
 | --- | --- |
 | `envFile` 模型 env 文件 | 下次拉起 runner 时重读（不用重载插件） |
 | `blockedUrlPatterns` 只读红线 | 立即：`ui_open`/`ui_login` 前置校验 + `ctx.tools.guard` |
-| `runnerPath` runner 入口 | 立即重启 runner；已打开的浏览器不受影响 |
+| `runnerPath` runner 入口 | 排障用，一般留空；改动会在下次调用时重启 runner（**浏览器会话丢失**） |
 
 留空＝恢复默认。设置页只写一次、离开即丢弃草稿；改行 id 时要同步改 `cordis.patch.yml` 与 `client.js` 的 `ENTRY_ID`。
 

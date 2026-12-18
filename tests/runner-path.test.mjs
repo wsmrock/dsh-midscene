@@ -17,7 +17,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 
 test('resolveRunnerPath：绝对保留、相对按工作区、空值回落默认', () => {
-  assert.equal(resolveRunnerPath('D:\\a\\b.mjs', 'D:\\ws'), resolve('D:\\a\\b.mjs'));
+  // Windows 盘符路径只在 win32 上有“绝对”语义；Linux 上 isAbsolute(false) 会按相对路径拼，故按平台断言。
+  if (process.platform === 'win32') {
+    assert.equal(resolveRunnerPath('D:\\a\\b.mjs', 'D:\\ws'), resolve('D:\\a\\b.mjs'));
+  }
   assert.equal(resolveRunnerPath('runner/bridge.mjs', 'D:\\ws'), resolve('D:\\ws', 'runner/bridge.mjs'));
   assert.equal(resolveRunnerPath('   ', 'D:\\ws', 'runner/bridge.mjs'), resolve('D:\\ws', 'runner/bridge.mjs'));
   assert.equal(resolveRunnerPath('', 'D:\\ws', ''), '');
@@ -59,4 +62,13 @@ test('firstErrorLine：优先 Error 行、退回 Node 退出码、空输入兜�
   assert.equal(firstErrorLine("code: 'MODULE_NOT_FOUND'\n}"), 'Node 退出码 MODULE_NOT_FOUND');
   assert.equal(firstErrorLine(''), '(无 stderr 输出)');
   assert.equal(firstErrorLine('plain text only').length > 0, true);
+});
+
+test('firstErrorLine：多次崩溃取最后一条，去 ANSI 且压成单行', () => {
+  const multi = 'Error: old problem\nError: new problem\n';
+  assert.equal(firstErrorLine(multi), 'Error: new problem');
+  const ansi = '\u001b[31mError: 权限被拒绝 (os error 5)\u001b[0m\n';
+  assert.equal(firstErrorLine(ansi), 'Error: 权限被拒绝 (os error 5)');
+  const noisy = 'Error: 读取失败\n    at /x.js:1:1\n';
+  assert.equal(firstErrorLine(noisy), 'Error: 读取失败');
 });

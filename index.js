@@ -340,6 +340,8 @@ class RunnerBridge {
       err.__class = problem.code;
       throw err;
     }
+    // 每次拉起都是新进程：清掉上一次的 stderr，避免崩溃信息串台。
+    this.stderrTail = [];
     const env = this.childEnv();
     const child = spawn(process.execPath, [this.runnerPath], {
       cwd: this.workspace,
@@ -390,6 +392,17 @@ class RunnerBridge {
    */
   useSettings(settings) {
     if (!settings) return;
+    // 先把 runner 入口算出来并校验，再动任何状态：坏路径不应顺带杀掉正在跑的浏览器。
+    const nextRunner = resolveRunnerPath(settings.runnerPath, this.workspace, '');
+    if (nextRunner !== '') {
+      const problem = checkRunnerFile(nextRunner);
+      if (!problem.ok) {
+        const err = new Error(problem.message);
+        err.dshClass = problem.code;
+        err.__class = problem.code;
+        throw err;
+      }
+    }
     if (settings.modelEnv) {
       const next = JSON.stringify(settings.modelEnv);
       const prev = JSON.stringify(this.modelEnv);
@@ -402,19 +415,9 @@ class RunnerBridge {
     if (typeof settings.envFile === 'string' && settings.envFile.trim() !== '') {
       this.envFile = resolve(settings.envFile);
     }
-    const nextRunner = resolveRunnerPath(settings.runnerPath, this.workspace, '');
-    if (nextRunner !== '') {
-      const problem = checkRunnerFile(nextRunner);
-      if (!problem.ok) {
-        const err = new Error(problem.message);
-        err.dshClass = problem.code;
-        err.__class = problem.code;
-        throw err;
-      }
-      if (nextRunner !== this.runnerPath) {
-        if (this.child) this.stop();
-        this.runnerPath = nextRunner;
-      }
+    if (nextRunner !== '' && nextRunner !== this.runnerPath) {
+      if (this.child) this.stop();
+      this.runnerPath = nextRunner;
     }
   }
 
@@ -446,7 +449,7 @@ class RunnerBridge {
     }
   }
 
-  call(cmd, args = {}, timeoutMs = UI_CALL_TIMEOUT_MS) {
+  async call(cmd, args = {}, timeoutMs = UI_CALL_TIMEOUT_MS) {
     if (this.child && (!this.child.stdin || !this.child.stdin.writable)) this.stop();
     const child = this.ensureChild();
     const id = this.nextId++;
@@ -470,6 +473,7 @@ class RunnerBridge {
     const child = this.child;
     this.child = null;
     this.rl = null;
+    this.stderrTail = [];
     this.failPending(new Error('插件已停止，进行中的 midscene 调用被取消'));
     if (child) {
       try { child.stdin.end(); } catch {}
@@ -1841,8 +1845,11 @@ export function withinRoot(root, target) {
 }
 
 export function apply(ctx, config = {}) {
+  // runner 相对路径的解析根：初始化时为配置 workspace，会话确定后随 bridge.workspace 更新，
+  // 保证 preflight 与真正 spawn 用的是同一个根（见评审 P1-3）。
+  let runnerRoot = null;
   const settingsNow = () => ({
-    runnerPath: resolveRunnerPath(configValue(config.runnerPath), workspace, DEFAULT_RUNNER_PATH),
+    runnerPath: resolveRunnerPath(configValue(config.runnerPath), runnerRoot ?? workspace, DEFAULT_RUNNER_PATH),
     envFile: resolve(configValue(config.envFile) || DEFAULT_ENV_FILE),
     blocked: patternList(configValue(config.blockedUrlPatterns)),
     allowPrivate: configValue(config.allowPrivateHosts) === true,
@@ -1928,7 +1935,16 @@ export function apply(ctx, config = {}) {
   const runnerInfo = () => {
     const current = settingsNow().runnerPath;
     const configured = String(configValue(config.runnerPath) ?? '').trim() !== '';
-    return { path: current, source: configured ? 'config' : 'default', check: checkRunnerFile(current) };
+    const check = checkRunnerFile(current);
+    // 默认入口缺失 = 插件安装不完整，和“用户填错路径”是两类问题，提示要说清。
+    if (!check.ok && !configured) {
+      return {
+        path: current,
+        source: 'default',
+        check: { ...check, message: `${check.message}（插件安装不完整：缺少自带的 runner/bridge.mjs，请重装插件）` },
+      };
+    }
+    return { path: current, source: configured ? 'config' : 'default', check };
   };
   const bridge = new RunnerBridge({
     runnerPath,
@@ -1937,6 +1953,7 @@ export function apply(ctx, config = {}) {
     modelEnv: { source: 'env-file', envFile },
     retention: settingsNow().retention,
   });
+  runnerRoot = bridge.workspace;
   const disabled = process.env.DSH_MIDSCENE_DISABLE === '1';
   if (disabled) {
     ctx.logger?.warn?.('[dsh-midscene] DSH_MIDSCENE_DISABLE=1，本次不注册任何 ui_* 工具（exec_ps/exec_http 保留）。');
@@ -1975,14 +1992,18 @@ export function apply(ctx, config = {}) {
   for (const tool of activeUiTools) {
     const run = tool.execute;
     tool.execute = async (args, exec) => {
-      const preflight = runnerProblem();
-      if (!preflight.ok) {
-        throw Object.assign(new Error(preflight.message), {
-          __class: preflight.code,
-          dshClass: preflight.code,
-        });
-      }
+      // 控制类工具（ui_status / ui_close）必须在 runner 不可用时仍能工作：
+      // 它们自己的 try/catch 会把“入口不可用”转成 ok:false + runner 诊断。
       const control = CONTROL_TOOLS.has(tool.name);
+      if (!control) {
+        const preflight = runnerProblem();
+        if (!preflight.ok) {
+          throw Object.assign(new Error(preflight.message), {
+            __class: preflight.code,
+            dshClass: preflight.code,
+          });
+        }
+      }
       const ws = await workspaceOf(exec);
       if (!control && !ws) {
         throw Object.assign(
@@ -1995,7 +2016,7 @@ export function apply(ctx, config = {}) {
       }
       const settings = settingsNow();
       let modelEnv = null;
-      if (ws) bridge.useWorkspace(ws);
+      if (ws) { bridge.useWorkspace(ws); runnerRoot = bridge.workspace; }
       if (tool.name === "ui_status" && !ws && !bridge.hasChild()) {
         return shell({
           ok: true,

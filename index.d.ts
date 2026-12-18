@@ -78,8 +78,12 @@ export declare class RunnerBridge {
   stop(): void;
 }
 
-/** Build the 17 `ui_*` tool definitions (empty when `disabled` is on). */
-export declare function buildUiTools(bridge: RunnerBridge, config: Record<string, unknown>): ToolDefinition[];
+/** Build the 20 `ui_*` tool definitions (empty when `disabled` is on). */
+export declare function buildUiTools(
+  bridge: RunnerBridge,
+  config: Record<string, unknown>,
+  runnerInfo?: () => { path: string; source: 'default' | 'config'; check: { ok: boolean; code: string | null; message: string } },
+): ToolDefinition[];
 
 /** Build the 2 `exec_*` tool definitions. */
 export declare function buildExecTools(config: Record<string, unknown>, workspace: string): ToolDefinition[];
