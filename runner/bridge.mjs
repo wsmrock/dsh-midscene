@@ -18,16 +18,10 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { clearRecordMeta, orphanRecord, writeRecordMeta } from "./record-meta.mjs";
 
-/** 输入回显打码：显式 sensitive 或提示词命中密码/密钥语义时，一律不回显文本。 */
-const SENSITIVE_RE = /密码|口令|passw|pwd|密钥|key|token|secret|验证码|captcha|credential|授权码/i;
-function inputSummary(args) {
-  const value = String(args?.value ?? "");
-  const sensitive = args?.sensitive === true || SENSITIVE_RE.test(String(args?.prompt ?? ""));
-  return sensitive ? "已输入：***（敏感内容不回显）" : `已输入：${value.slice(0, 60)}`;
-}
+// R16：输入一律只报长度，永不回显值，避免密码/密钥经 actions.jsonl 或会话记录泄露。
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
 import { actNeedsReplan, buildContextHint, classifyActFailure } from "./lib/act-heal.mjs";
-import { digestText, failureRows, parseActions, recentActions, redactUrl, summarize } from "../lib/actions.mjs";
+import { digestText, failureRows, inputSummary, parseActions, recentActions, redactUrl, summarize } from "../lib/actions.mjs";
 import { listRuns, parseRetention, planPrune } from "./lib/retention.mjs";
 import { CLOSED_HINT, isBrowserClosed } from "./lib/errors.mjs";
 
