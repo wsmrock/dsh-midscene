@@ -458,7 +458,9 @@ class RunnerBridge {
     return new Promise((resolvePromise, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`midscene runner 调用超时（${cmd}, ${Math.round(timeoutMs / 1000)}s）`));
+        // 超时必须杀掉 runner：死进程占着管道时，下一次调用还会搭在它身上（H13）。
+        try { this.stop(); } catch {}
+        reject(new Error(`midscene runner 调用超时（${cmd}, ${Math.round(timeoutMs / 1000)}s），已重启 runner`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolvePromise, reject, timer });
       try {
@@ -487,15 +489,17 @@ class RunnerBridge {
   }
 }
 
-function compileParameters(spec) {
+export function compileParameters(spec) {
   const properties = {};
   const required = [];
   for (const [key, prop] of Object.entries(spec)) {
     if (prop?.required === true) required.push(key);
     const node = {};
-    if (typeof prop?.type === 'string') node.type = prop.type;
-    if (typeof prop?.description === 'string') node.description = prop.description;
-    if (prop?.type === 'object' && prop.properties) node.properties = prop.properties;
+    for (const field of ['type', 'description', 'items', 'enum', 'default', 'minimum', 'maximum', 'minLength', 'maxLength', 'pattern', 'additionalProperties']) {
+      if (prop?.[field] === undefined) continue;
+      node[field] = structuredClone(prop[field]);
+    }
+    if (prop?.type === 'object' && prop.properties) node.properties = structuredClone(prop.properties);
     properties[key] = node;
   }
   return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
@@ -1832,7 +1836,17 @@ export function toStringList(values) {
 /** 把配置项（数组或字符串源码）规范成 RegExp 列表。 */
 export function patternList(values, fallback = DEFAULT_BLOCKED) {
   const source = Array.isArray(values) && values.length > 0 ? values : fallback;
-  return source.map((p) => (p instanceof RegExp ? p : new RegExp(String(p))));
+  const out = [];
+  for (const p of source) {
+    if (p instanceof RegExp) { out.push(p); continue; }
+    try {
+      out.push(new RegExp(String(p)));
+    } catch (err) {
+      // 设置页手填正则可能写坏：跳过坏项而不是让 guard/工具整体抛错（P1-11）。
+      process.stderr.write(`[dsh-midscene] 忽略非法 blockedUrlPatterns 项 ${JSON.stringify(String(p))}: ${err?.message || err}\n`);
+    }
+  }
+  return out.length > 0 ? out : (source === fallback ? [] : patternList(fallback, []));
 }
 
 /** ui_probe 参数归一：selector 去空白、limit 1–50、hoverTooltip 默认 true。 */
