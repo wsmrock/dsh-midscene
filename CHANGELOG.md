@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-18
+
+### Changed
+
+- **R17 隐私**：浏览器子进程不再继承 `MIDSCENE_*`/`DSH_*`/`ECLOUD_*` 环境变量；`network.json` 与网络摘要里的 `token/sig/key/secret/password` 等 query 参数一律脱敏；旧 run 瘦身时一并删除 `network.json`。
+- **R13 指标**：act/assert 失败分类收敛为 `classifyActFailure()`（`E_ACT_STUCK`/`E_ACT_TIMEOUT`/`E_ACT_FAILED`），修正 `planning-cycle-limit` 正则失效导致的指标失真。
+- **P1-11 健壮性**：设置页填错 `blockedUrlPatterns` 只跳过坏项并提示，不再让 guard/工具整体抛错；全部非法时回退默认红线。
+- **H11 schema**：`compileParameters` 透传 `items/enum/default/minimum/maximum/minLength/maxLength/pattern/additionalProperties`，`ui_query` 的枚举约束不再丢失。
+- **H13 超时**：`RunnerBridge.call` 超时后杀掉 runner 并重建，不再把死进程留在管道上。
+- **修复 0.7.5 引入的作用域缺陷**：`teardown()`/`CMD_DEADLINE` 原先写在 `case "close"` 代码块内，`ui_open` 会报 `CMD_DEADLINE is not defined`，`close`/SIGTERM 也调不到 teardown；已移到模块顶层（0.7.5 的运行时冒烟没覆盖这条路径）。
+
+Tests: 123/123, ci 12/12.
 ## [0.7.5] - 2026-12-18
 
 ### Changed

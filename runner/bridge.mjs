@@ -26,8 +26,8 @@ function inputSummary(args) {
   return sensitive ? "已输入：***（敏感内容不回显）" : `已输入：${value.slice(0, 60)}`;
 }
 import { loadModelEnv, missingModelVars } from "./lib/env.mjs";
-import { actNeedsReplan, buildContextHint } from "./lib/act-heal.mjs";
-import { digestText, failureRows, parseActions, recentActions, summarize } from "../lib/actions.mjs";
+import { actNeedsReplan, buildContextHint, classifyActFailure } from "./lib/act-heal.mjs";
+import { digestText, failureRows, parseActions, recentActions, redactUrl, summarize } from "../lib/actions.mjs";
 import { listRuns, parseRetention, planPrune } from "./lib/retention.mjs";
 import { CLOSED_HINT, isBrowserClosed } from "./lib/errors.mjs";
 
@@ -40,6 +40,12 @@ const ENV_PATH = process.env.MIDSCENE_MODEL_ENV
   : join(homedir(), ".dsh", "secrets", "midscene-model.env");
 
 const BLOCKED = [/\/order\b/, /\/pay\b/, /\/refund\b/, /\/billing\/export\b/];
+
+/** 浏览器子进程不该继承模型/凭据类环境变量（R17：Chrome 曾被塞进 MIDSCENE_MODEL_API_KEY）。 */
+const SECRET_ENV = /^(MIDSCENE_|DSH_|ECLOUD_)/i;
+function browserEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !SECRET_ENV.test(k)));
+}
 
 const state = {
   runId: null,
@@ -54,6 +60,30 @@ const state = {
   seq: 0,
   shotSeq: 0,
 };
+
+/** 统一收尾：关 agent、按模式关 context/browser、收视频、清 state（close 与 SIGTERM 共用）。 */
+async function teardown() {
+  const runId = state.runId;
+  const recordDir = state.recordDir;
+  const cdp = !!state.cdpEndpoint;
+  const pending = await captureVideoPath().catch(() => null);
+  try { if (state.agent) await state.agent.destroy(); } catch {}
+  try { if (state.context) await state.context.close(); } catch {}
+  if (!cdp) {
+    try { if (state.browser) await state.browser.close(); } catch {}
+  }
+  const video = finalizeVideo(pending, recordDir, runId);
+  if (video) {
+    state.videoFile = video;
+    logAction({ tool: "record", ok: true, video, stoppedBy: "close" });
+  }
+  state.agent = null; state.browser = null; state.context = null; state.page = null;
+  state.recordDir = null; state.net = null; state.cdpEndpoint = null; state.runId = null;
+  return { closed: true, runId, video: video ?? null };
+}
+
+/** 每条命令的硬超时（毫秒）：串行链上一条挂死会堵住后续所有命令。 */
+const CMD_DEADLINE = { open: 90000, act: 120000, assert: 120000, query: 90000, login: 130000, upload: 120000, record: 60000, default: 30000 };
 
 function nowStamp() {
   const d = new Date();
@@ -89,6 +119,8 @@ function pruneRuns() {
     for (const dir of plan.strip) {
       rmSync(join(dir, "midscene"), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
       rmSync(join(dir, "screenshots"), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      // network.json 含请求 URL，旧 run 瘦身时一并带走（R17）。
+      rmSync(join(dir, "network.json"), { force: true });
     }
     for (const dir of plan.remove) rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     if (plan.strip.length || plan.remove.length) {
@@ -181,7 +213,7 @@ async function ensureBrowser(args = {}) {
   const channel = process.env.DSH_MIDSCENE_CHROME_CHANNEL || "chrome";
   // 系统代理会把 ecloud.10086.cn 也劫持到本地代理，导致 ERR_EMPTY_RESPONSE；
   // 浏览器一律直连（与 scripts/ec_session.py 的 --no-proxy-server 对齐）。
-  const launchOptions = { channel, headless: args.headless !== false, args: ["--no-proxy-server"] };
+  const launchOptions = { channel, headless: args.headless !== false, args: ["--no-proxy-server"], env: browserEnv() };
   const viewport =
     args.viewport && args.viewport.w && args.viewport.h
       ? { width: args.viewport.w, height: args.viewport.h }
@@ -259,7 +291,7 @@ function attachNetworkHooks(page) {
   if (!state.net) state.net = { entries: [], pending: new Map() };
   const net = state.net;
   page.on("request", (req) => {
-    net.pending.set(req, { method: req.method(), url: req.url(), t0: Date.now(), type: req.resourceType() });
+    net.pending.set(req, { method: req.method(), url: redactUrl(req.url()), t0: Date.now(), type: req.resourceType() });
   });
   const settle = (req) => {
     const p = net.pending.get(req);
@@ -562,11 +594,7 @@ async function handle(cmd, args = {}) {
       assertNotBlocked();
       if (failure) {
         const message = String(failure.message || failure);
-        const cls = /planning-cycle-limit/i.test(message)
-          ? "E_ACT_STUCK"
-          : /timeout|timed out|abort/i.test(message) || String(failure?.name || "").includes("Abort")
-            ? "E_ACT_TIMEOUT"
-            : "E_ACT_FAILED";
+        const cls = classifyActFailure(failure);
         failure.__class = failure.__class || cls;
         const friendly = cls === "E_ACT_TIMEOUT"
           ? `动作超时已中止（预算 ${Math.max(5, Math.round((Number(args.timeoutMs) ? Number(args.timeoutMs) - 10000 : 60000) / 1000))}s）`
@@ -1109,30 +1137,6 @@ async function handle(cmd, args = {}) {
       }
       return { days, runs: runs.length, ...agg, savedPath };
     }
-/** 统一收尾：关 agent、按模式关 context/browser、收视频、清 state（close 与 SIGTERM 共用）。 */
-async function teardown() {
-  const runId = state.runId;
-  const recordDir = state.recordDir;
-  const cdp = !!state.cdpEndpoint;
-  const pending = await captureVideoPath().catch(() => null);
-  try { if (state.agent) await state.agent.destroy(); } catch {}
-  try { if (state.context) await state.context.close(); } catch {}
-  if (!cdp) {
-    try { if (state.browser) await state.browser.close(); } catch {}
-  }
-  const video = finalizeVideo(pending, recordDir, runId);
-  if (video) {
-    state.videoFile = video;
-    logAction({ tool: "record", ok: true, video, stoppedBy: "close" });
-  }
-  state.agent = null; state.browser = null; state.context = null; state.page = null;
-  state.recordDir = null; state.net = null; state.cdpEndpoint = null; state.runId = null;
-  return { closed: true, runId, video: video ?? null };
-}
-
-/** 每条命令的硬超时（毫秒）：串行链上一条挂死会堵住后续所有命令。 */
-const CMD_DEADLINE = { open: 90000, act: 120000, assert: 120000, query: 90000, login: 130000, upload: 120000, record: 60000, default: 30000 };
-
     case "close": {
       return await teardown();
     }
@@ -1181,7 +1185,7 @@ async function handleLine(s) {
       cls = "E_BROWSER_CLOSED";
       msg += ` | ${CLOSED_HINT}`;
     }
-    if (/planning cycle limit/i.test(msg)) {
+    if (classifyActFailure(err) === "E_ACT_STUCK") {
       cls = "E_ACT_STUCK";
       msg += " | 提示：目标可能是灰置/不可交互元素，或提示词无法落到可操作元素；建议改用 ui_query/ui_screenshot 取证，或直接 ui_open 深链接。";
     }

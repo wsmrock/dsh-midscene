@@ -32,3 +32,12 @@ export function buildContextHint(state, prompt) {
   const combined = `${prompt}${hint}`;
   return combined.length > 4000 ? combined.slice(0, 4000) : combined;
 }
+
+/** 把 act/assert 的异常归一成插件错误类：规划死循环 / 超时 / 一般失败（R13，三处实现合一）。 */
+export function classifyActFailure(err) {
+  const msg = String(err?.message ?? err ?? "");
+  const name = String(err?.name ?? "");
+  if (/planning[- ]?cycle|cycle[- ]?limit|planning\s+limit|planning cycle limit/i.test(msg)) return "E_ACT_STUCK";
+  if (/timeout|timed out|abort/i.test(msg) || /abort/i.test(name)) return "E_ACT_TIMEOUT";
+  return "E_ACT_FAILED";
+}
