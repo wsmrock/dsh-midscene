@@ -70,7 +70,7 @@ plugin_manager install_bundle <本目录绝对路径>
 - 发布内容自检：`node scripts/check-pack.mjs`（CI 同款；校验 `files` 白名单、夹带项与空文件，0.6.5 的 fixtures 漏包事故就是它要防的）。
 
 ```bash
-npm run ci                # 与 GitHub Actions 同款检查（9 项）：语法 + 单测 + 清单 + workflow 静态 + 打包内容
+npm run ci                # 与 GitHub Actions 同款检查（12 项）：语法 + 单测 + 清单 + workflow / 发布流程静态检查 + 打包内容 + 兼容性
 npm run test:integration  # 真开浏览器跑两步：本地静态页（离线可用）+ example.com（需联网）
 ```
 
@@ -189,13 +189,13 @@ DSH 宿主进程
 
 基线是「发布前必须全绿」的三站点断言集：example.com（IANA 多语言说明页）、iana.org/help/example-domains、playwright.dev。每个站点有 2 条门禁检查（assert/boolean）+ 1 条只记录的 query。
 
-`ash
+```bash
 npm run baseline          # 约 30s，报告落 _analysis/midscene/baseline/<时间戳>/baseline.json
 node baseline/run.mjs --headed   # 看屏幕调试
-`
+```
 
 - 门禁失败退出码 1；scripts/release.mjs 默认先跑基线，失败直接中止发布（--skip-baseline 仅供离线调试）。
-- 断言必须与语言/版权年份无关：xample.com 会按语言返回 IANA 多语言页，不要断言英文标题。
+- 断言必须与语言/版权年份无关：example.com 会按语言返回 IANA 多语言页，不要断言英文标题。
 
 ## 开发
 

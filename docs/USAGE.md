@@ -80,7 +80,7 @@ ui_record { stop: true }   # 返回 videoFile
 | `triage.mjs` | 把一轮 UI 失败/异常归成候选问题 | `runTriage({ runDir })` |
 | `eval.mjs` | 对候选做可复现性评分（命中轮数/波动） | `runEval({ candidates })` |
 | `evidence.mjs` | 汇总截图、actions、报告为证据包 | `runEvidence({ runDir, outDir })` |
-| `golden/` | 本地回归黄金场景（离线页面） | `scripts/integration.mjs --mode local` |
+| `golden/` | 本地回归黄金场景（离线页面） | `scripts/integration.mjs --scenario local-static` |
 
 pipeline 依赖 runDir（`_tmp/midscene_run/<runId>`），不要跨 run 拼接。
 

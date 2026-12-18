@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-18
+
+### Changed
+
+- runner 增加**命令级 deadline**：`act/assert` 120s、`query/open` 90s、`login` 130s、其余 30s，超时返回 `E_CMD_TIMEOUT`，不再让一条挂死的命令堵住整条串行链（评审 P1-6）。
+- `assert` 的 `retries` 最大 3、`intervalMs` 收敛到 200–5000ms，避免一次断言把调用拖到分钟级（评审 P1-7）。
+- `close` 与 `SIGTERM/SIGINT` 统一走 `teardown()`：关 agent、收视频、清 state；CDP 模式只关本插件 context、不再动用户浏览器（评审 P1-9/10）；`close` 后清空 `runId`，下一次 `ui_open` 自动开新 run（评审 P1-13）。
+
+### Docs
+
+- README 修复被控制字符吃掉的 `example.com`、CI 检查项数改为 12；`CONTRIBUTING.md` 的 `bench.mjs --runs` 改为 `--rounds`；`docs/USAGE.md` 的 `--mode local` 改为 `--scenario local-static`；`docs/VALIDATION.md` 增补 v0.7.5 现状（118/118、12/12）。
+- 删除已归档的 `docs/code-review/`（评审文档统一放工作区 `_analysis/code-review/`）。
+
 ## [0.7.4] - 2026-12-18
 
 ### Security
