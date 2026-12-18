@@ -132,6 +132,7 @@ env 文件里放的是明文密钥：Windows 上建议执行一次 `npm run secu
 | `envFile` | `~/.dsh/secrets/midscene-model.env` | 模型配置来源；也可配 `env()` 引用。进程环境里已有的 `MIDSCENE_MODEL_*` 优先于文件 |
 | `credFile` | `~/.dsh/secrets/ecloud-ram-<账号>.txt` | `ui_login` 默认凭据来源：优先 `DSH_MIDSCENE_CRED_FILE`，否则取 secrets 目录下首个 `ecloud-ram-*.txt` |
 | `blockedUrlPatterns` | `['/order','/pay','/refund','/billing/export']` | 打开/登录前由 `ctx.tools.guard` 校验；`ui_act`/`ui_tap`/`ui_input` 执行后再复核一次 `page.url()`，命中返回 `E_BLOCKED_URL_AFTER_ACTION` |
+| `loginHosts` | `[]` | `ui_login` 允许填凭据的登录页 host，默认 `ecloud.10086.cn`；越界报 `E_BLOCKED_LOGIN` |
 | `allowPrivateHosts` | `false` | 默认拒绝 `localhost`/`127.*`/`10.*`/`172.16-31.*`/`192.168.*`/`169.254.*`/`::1`；确需访问本机页面时设为 `true`（防 SSRF 式内网探测） |
 | `uploadHosts` | `[]` | `ui_upload` 只允许上传到这些站点（host 精确匹配）；默认空=一律拒绝，避免把本地文件外发给任意站点 |
 | `allowedHttpHosts` | `['ecloud.10086.cn','moma.cmecloud.cn']` | `exec_http` 域名白名单 |
