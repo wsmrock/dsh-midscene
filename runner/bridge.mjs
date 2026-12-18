@@ -522,7 +522,16 @@ async function handle(cmd, args = {}) {
       let summary;
       let retried = false;
       let failure = null;
-      if (args.back) summary = await agent.back();
+      if (args.back) {
+        // @midscene 的 Agent 没有 back()，后退要走 Playwright 的 page.goBack()。
+        const resp = await state.page.goBack({ waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => null);
+        if (!resp) {
+          const e = new Error("当前页面没有可后退的历史记录");
+          e.__class = "E_ACT_STUCK";
+          throw e;
+        }
+        summary = `已后退到 ${state.page.url()}`;
+      }
       else {
         // 用 abortSignal 给 act 加硬超时：尾部 40s+ 的案例会在这里被截断，而不是拖到宿主超时
         const budget = Number(args.timeoutMs)

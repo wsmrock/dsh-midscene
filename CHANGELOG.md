@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-18
+
+### Security
+
+- `ui_login` 的登录页地址改为 host 白名单：默认只允许 `ecloud.10086.cn`，可用设置页「登录 host」或 `DSH_MIDSCENE_LOGIN_HOSTS` 扩展；越界返回 `E_BLOCKED_LOGIN`，不再把账号密码填进任意站点（评审 P1-1）。
+- `exec_ps` 参数白名单收紧：拒绝 `rg --pre/--pre-glob`（可执行任意命令）、`git --output=`（可写任意文件），`python -m pytest` 只允许工作区 `tests/` 路径（评审 P1-3/4/5）。
+- 私网判定归一：补 `localhost.` 尾点、`::ffff:` 形式的 IPv4-mapped 地址，避免绕过 SSRF 防护（评审 P1-12）。
+
+### Fixed
+
+- `ui_act back=true` 改走 `page.goBack()`（@midscene 的 Agent 没有 `back()`），无历史记录时返回 `E_ACT_STUCK` 而非 TypeError（评审 P1-2）。
+- `toErrorPayload` 兜底识别 `err.__class`：此前 runner 抛的 `E_ACT_STUCK`/`E_BLOCKED_URL` 在 Host 侧被吞成 `Error`（评审 H10）。
+
 ## [0.7.3] - 2026-12-18
 
 ### Fixed

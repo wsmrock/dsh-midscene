@@ -79,6 +79,8 @@ export const Config = schema
     envFile: schema.string().volatile(),
     /** 只读红线 URL 正则（每项为正则源码），命中即拒绝打开/登录。 */
     blockedUrlPatterns: schema.array(schema.string()).volatile(),
+    /** 允许作为 ui_login 登录页的 host（默认只允许移动云，防止账号密码被填进任意站点）。 */
+    loginHosts: schema.array(schema.string()).volatile().default(['ecloud.10086.cn']),
     /** 允许访问本机/私网地址（默认 false，防止把浏览器当内网探测器）。 */
     allowPrivateHosts: schema.boolean().volatile(),
     /** ui_upload 的目标站点 host 白名单（默认空=禁止上传，避免本地文件外发）。 */
@@ -526,7 +528,8 @@ function asRecord(value) {
 }
 
 function toErrorPayload(err) {
-  return { class: err?.dshClass || err?.name || 'Error', message: String(err?.message || err).slice(0, 600) };
+  // runner/旧代码用 __class 抛错，只认 dshClass 会把 E_ACT_STUCK 吞成 "Error"。
+  return { class: err?.dshClass || err?.__class || err?.name || 'Error', message: String(err?.message || err).slice(0, 600) };
 }
 
 /** 运行目录占用（供 ui_stats 展示；读取失败返回 null，不影响统计）。 */
@@ -1144,10 +1147,19 @@ function buildUiTools(bridge, config, runnerInfo) {
           },
         });
       }
+      const loginUrl = String(args.loginUrl || 'https://ecloud.10086.cn/op-login-static/login/ram').trim();
+      const hosts = [
+        ...(Array.isArray(settingsNow().loginHosts) ? settingsNow().loginHosts : DEFAULT_LOGIN_HOSTS),
+        ...String(process.env.DSH_MIDSCENE_LOGIN_HOSTS || '').split(',').map((h) => h.trim()).filter(Boolean),
+      ];
+      const loginReason = loginUrlReason(loginUrl, hosts.length ? hosts : DEFAULT_LOGIN_HOSTS);
+      if (loginReason) {
+        return shell({ ok: false, data: null, startedAt, summary: '登录地址被拒绝', error: { class: 'E_BLOCKED_LOGIN', message: loginReason } });
+      }
       try {
         const data = await bridge.call(
           'login',
-          { ...creds, loginUrl: args.loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns: blockedSourcesNow() },
+          { ...creds, loginUrl, storageStatePath: args.storageStatePath, headless: args.headless, blockedUrlPatterns: blockedSourcesNow() },
           130000,
         );
         return shell({
@@ -1759,7 +1771,8 @@ function buildExecTools(config, workspace) {
 
 /** 本机/私网地址判定（SSRF 面：默认拒绝，allowPrivateHosts=true 才放行）。 */
 export function isPrivateHost(host) {
-  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (h.startsWith('::ffff:')) return isPrivateHost(h.slice(7));
   if (!h) return false;
   if (h === 'localhost' || h.endsWith('.localhost')) return true;
   if (h === '::1' || h === '0.0.0.0') return true;
@@ -1770,6 +1783,24 @@ export function isPrivateHost(host) {
     /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
     /^169\.254\./.test(h)
   );
+}
+
+/** 校验 ui_login 的登录页地址：账号密码只会被填进白名单 host，防止被诱导到任意站点。 */
+export const DEFAULT_LOGIN_HOSTS = ['ecloud.10086.cn'];
+
+export function loginUrlReason(url, hosts = DEFAULT_LOGIN_HOSTS) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return `E_BLOCKED_LOGIN: 仅允许 http(s) 登录页（${url}）`;
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return `E_BLOCKED_LOGIN: 无法解析登录页地址（${url}）`;
+  }
+  const allow = (Array.isArray(hosts) ? hosts : []).map((h) => String(h).toLowerCase()).filter(Boolean);
+  if (!allow.includes(host)) {
+    return `E_BLOCKED_LOGIN: 不允许把登录凭据填进「${host}」；允许列表：${allow.join(', ') || '(空)'}（设置页「登录 host」或 DSH_MIDSCENE_LOGIN_HOSTS 可调整）`;
+  }
+  return null;
 }
 
 /** 校验待打开/登录 URL：仅 http(s)、不得命中只读红线、默认拒绝本机/私网；返回拒绝原因或 null。 */
