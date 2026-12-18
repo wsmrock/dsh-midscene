@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-18
+
+### Fixed
+
+- 设置页首次加载崩溃：`remoteProviderList` 返回时调用未声明的 `setRemoteError`，触发 `ReferenceError` 并中断渲染；补齐状态声明与提示条（`role="alert"`）。
+- 模型下拉对自建 provider（如 `ydy-deepseek`）永远空白：`discoverModels` 的首参被写死为 `llm-pi-ai`，现改为取该 provider 的 `settingsNs`（来自 `listConfigurableProviders`）透传；模型列表请求失败时页面显示原因而非静默空白。
+- provider 目录请求补 `.catch`：`ctx.remote.llm` 不可用或远端异常时降级为手填并提示，不再产生 unhandled rejection。
+
+### Docs
+
+- `docs/code-review/full-review-20261218.md` 增补 §7（client.js 评审 C1–C18，含已修/待修状态）。
+
 ## [0.7.2] - 2026-12-18
 
 ### Fixed
@@ -469,6 +481,18 @@
 - `ui_input` 调用的 `agent.input()` 签名：v1.20 正式形式是 `input(locatePrompt, { value })`，两参旧重载会颠倒参数导致输入落空。
 
 ## [Unreleased]
+
+## [0.7.3] - 2026-12-18
+
+### Fixed
+
+- 设置页首次加载崩溃：`remoteProviderList` 返回时调用未声明的 `setRemoteError`，触发 `ReferenceError` 并中断渲染；补齐状态声明与提示条（`role="alert"`）。
+- 模型下拉对自建 provider（如 `ydy-deepseek`）永远空白：`discoverModels` 的首参被写死为 `llm-pi-ai`，现改为取该 provider 的 `settingsNs`（来自 `listConfigurableProviders`）透传；模型列表请求失败时页面显示原因而非静默空白。
+- provider 目录请求补 `.catch`：`ctx.remote.llm` 不可用或远端异常时降级为手填并提示，不再产生 unhandled rejection。
+
+### Docs
+
+- `docs/code-review/full-review-20261218.md` 增补 §7（client.js 评审 C1–C18，含已修/待修状态）。
 
 ### Changed
 

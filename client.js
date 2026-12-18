@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
       for (const entry of declared) {
         const id = entry?.provider;
         if (!id) continue;
-        rows.set(id, { id, name: entry.displayName || id });
+        rows.set(id, { id, name: entry.displayName || id, settingsNs: entry.settingsNs });
       }
       for (const provider of registered) {
         const id = provider?.id;
@@ -130,7 +130,7 @@ window.__ModuleLoader__.load({
       return [...rows.values()];
     }
 
-    async function remoteModelList(ctx, providerId) {
+    async function remoteModelList(ctx, providerId, settingsNs) {
       if (!providerId) return null;
       // 首选 Host 的模型目录（设置页/模型选择器同源），按 provider 分组取。
       try {
@@ -151,7 +151,8 @@ window.__ModuleLoader__.load({
         // 目录不可用：再试 adapter 的发现接口
       }
       try {
-        const found = await ctx.remote.llm.discoverModels('llm-pi-ai', { provider: providerId });
+        // 首参是 provider 的 settingsNs（不同配置行不同），写死 'llm-pi-ai' 时自建 provider 永远发现失败。
+        const found = await ctx.remote.llm.discoverModels(settingsNs || 'llm-pi-ai', { provider: providerId });
         if (found && found.ok && Array.isArray(found.value)) {
           const mapped = found.value.map((m) => ({
             id: m.id,
@@ -175,6 +176,7 @@ window.__ModuleLoader__.load({
       const [models, setModels] = useState(undefined);
       const [saving, setSaving] = useState(false);
       const [message, setMessage] = useState('');
+      const [remoteError, setRemoteError] = useState('');
 
       useEffect(() => form.subscribe(() => setSnapshot(form.getSnapshot())), [form]);
       useEffect(() => {
@@ -189,6 +191,10 @@ window.__ModuleLoader__.load({
           setRemoteError(list === null
             ? '读不到 DSH 模型目录（ctx.remote.llm 不可用），已降级为手填；DSH 升级后请反馈。'
             : '');
+        }).catch(() => {
+          if (!alive) return;
+          setProviders(null);
+          setRemoteError('读取 DSH 模型目录失败（远端接口异常），已降级为手填。');
         });
         return () => { alive = false; };
       }, [ctx]);
@@ -204,7 +210,10 @@ window.__ModuleLoader__.load({
         const timer = setTimeout(() => {
           if (alive && !settled) { settled = true; setModels(null); }
         }, 2000);
-        remoteModelList(ctx, current.dshProvider).then((list) => {
+        const row = Array.isArray(providers)
+          ? providers.find((p) => p.id === current.dshProvider)
+          : undefined;
+        remoteModelList(ctx, current.dshProvider, row && row.settingsNs).then((list) => {
           if (!alive || settled) return;
           settled = true;
           clearTimeout(timer);
@@ -216,7 +225,7 @@ window.__ModuleLoader__.load({
           setModels(null);
         });
         return () => { alive = false; clearTimeout(timer); };
-      }, [ctx, current && current.modelMode, current && current.dshProvider]);
+      }, [ctx, current && current.modelMode, current && current.dshProvider, providers]);
 
       if (snapshot.status === 'loading') return h('p', { role: 'status' }, '正在读取插件配置…');
       if (snapshot.status === 'unavailable') {
@@ -368,6 +377,9 @@ window.__ModuleLoader__.load({
           ? h('p', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, '当前部署的配置为只读，无法在此保存。')
           : null,
         h('div', { style: { fontWeight: 600, fontSize: 13, marginBottom: 2 } }, '模型来源'),
+        remoteError
+          ? h('p', { role: 'alert', style: { fontSize: 12, color: '#b45309', margin: '2px 0 8px' } }, remoteError)
+          : null,
         modeRow,
         dshBlock, customBlock, envBlock,
         security,
